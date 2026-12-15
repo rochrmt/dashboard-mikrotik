@@ -216,7 +216,7 @@ class RouterOSClient:
         }[security_mode]
         disabled = "no" if enabled else "yes"
         command = (
-            f"/interface wifi set {interface} disabled={disabled} "
+            f"/interface wifi set {interface} disabled={disabled} disable-running-check=yes "
             f"configuration.country={ros_quote(country)} "
             f"configuration.ssid={ros_quote(ssid)} "
             f"security.authentication-types={auth_types} "
@@ -328,7 +328,7 @@ class RouterOSClient:
 
         try:
             self.run(
-                f"/interface wifi add name={iface} master={master} disabled=no "
+                f"/interface wifi add name={iface} master={master} disabled=no disable-running-check=yes "
                 f"configuration.ssid={ros_quote(ssid)} configuration.country=France "
                 f"security.authentication-types={auth_types} security.passphrase={ros_quote(passphrase)}",
                 sensitive=True,
@@ -431,27 +431,16 @@ class RouterOSClient:
         return {"iface": iface, "deleted": True}
 
     def list_temp_networks(self) -> list[dict[str, Any]]:
-        out = self.run("/interface wifi print detail")
+        out = self.run(":foreach i in=[/interface wifi find where name~\"^wfg\"] do={ :put ([/interface wifi get $i name] . \"|\" . [/interface wifi get $i disabled] . \"|\" . [/interface wifi get $i running]) }")
         networks: list[dict[str, Any]] = []
-        current: dict[str, Any] | None = None
         for line in out.splitlines():
-            head = re.match(r"^\s*\d+\s+([A-ZXI ]*)\s*name=\"?([A-Za-z0-9_-]+)\"?", line)
-            if head:
-                if current and self.TEMP_IFACE_RE.match(current.get("iface", "")):
-                    networks.append(current)
-                flags = head.group(1) or ""
-                current = {
-                    "iface": head.group(2),
-                    "disabled": "X" in flags,
-                    "ssid": "",
-                }
-                continue
-            if current is not None:
-                ssid_match = re.search(r'\.ssid="([^"]*)"', line) or re.search(r"\.ssid=(\S+)", line)
-                if ssid_match:
-                    current["ssid"] = ssid_match.group(1)
-        if current and self.TEMP_IFACE_RE.match(current.get("iface", "")):
-            networks.append(current)
+            parts = line.strip().split("|")
+            if len(parts) == 3 and self.TEMP_IFACE_RE.match(parts[0]):
+                networks.append({
+                    "iface": parts[0],
+                    "disabled": parts[1] == "true",
+                    "running": parts[2] == "true",
+                })
         return networks
 
 
