@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Cross, Info, Wifi } from '@getpapillon/papicons';
+import { AlertTriangle, CheckCircle, Clock, Copy, Cross, Info, Wifi } from '@getpapillon/papicons';
 import { api } from '../api.js';
 
 const WIFI_COUNTRIES = [
@@ -320,6 +320,145 @@ export function ProvisionModal({ router, onClose, onSubmit }) {
         <div className="modal__actions">
           <button type="button" className="btn btn--secondary" onClick={onClose}>Annuler</button>
           <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? 'Installation…' : 'Installer l’accès central'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+const DURATION_OPTIONS = [
+  { value: 30, label: '30 minutes' },
+  { value: 60, label: '1 heure' },
+  { value: 120, label: '2 heures' },
+  { value: 240, label: '4 heures' },
+  { value: 480, label: '8 heures' },
+  { value: 720, label: '12 heures' },
+  { value: 1440, label: '24 heures' },
+  { value: 2880, label: '2 jours' },
+  { value: 10080, label: '7 jours' },
+];
+
+export function TempNetworkModal({ router, onClose, onSubmit }) {
+  const [form, setForm] = useState({
+    ssid: '',
+    passphrase: '',
+    duration_minutes: 120,
+    security_mode: 'wpa2-wpa3',
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [created, setCreated] = useState(null);
+  const [copied, setCopied] = useState(false);
+
+  function update(key, value) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+    if (!form.ssid.trim()) return setError('Écrivez le nom du réseau de réunion');
+    if (form.passphrase && form.passphrase.length < 8) return setError('La clé doit contenir au moins 8 caractères, ou rester vide pour être générée');
+    setBusy(true);
+    try {
+      const result = await onSubmit({ ...form, ssid: form.ssid.trim(), duration_minutes: Number(form.duration_minutes) });
+      setCreated(result);
+    } catch (err) {
+      setError(err.message || 'La création du réseau a été refusée');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyKey() {
+    if (!created) return;
+    try {
+      await navigator.clipboard.writeText(`Réseau : ${created.ssid}\nClé : ${created.passphrase}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  if (created) {
+    const expiry = new Date(created.expire_at);
+    return (
+      <Modal title="Réseau temporaire actif" onClose={onClose}>
+        <div className="modal__notice modal__notice--success">
+          <CheckCircle size={18} />
+          <p>
+            Le réseau est diffusé et isolé du réseau interne : les invités ont uniquement accès à Internet.
+            Il sera supprimé automatiquement le {expiry.toLocaleDateString('fr-FR')} à {expiry.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.
+          </p>
+        </div>
+        <div className="share-box">
+          <div>
+            <span>Nom du réseau</span>
+            <strong>{created.ssid}</strong>
+          </div>
+          <div>
+            <span>Clé Wi-Fi</span>
+            <strong className="share-box__key">{created.passphrase}</strong>
+          </div>
+        </div>
+        {created.enforcement === 'console' ? (
+          <p className="form__note">
+            La suppression à l’heure prévue est assurée par la console centrale.
+          </p>
+        ) : (
+          <p className="form__note">
+            La suppression est programmée dans le routeur lui-même : elle aura lieu même si la console est injoignable.
+          </p>
+        )}
+        <div className="modal__actions">
+          <button type="button" className="btn btn--secondary" onClick={copyKey}>
+            <Copy size={16} /> {copied ? 'Copié !' : 'Copier nom et clé'}
+          </button>
+          <button type="button" className="btn btn--primary" onClick={onClose}>Terminer</button>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal title={`Nouveau réseau temporaire sur ${router.name}`} onClose={onClose}>
+      <div className="modal__notice">
+        <Clock size={18} />
+        <p>
+          Un réseau Wi-Fi invité séparé est créé immédiatement, avec Internet seulement, isolé de votre réseau interne.
+          Il disparait automatiquement à la fin de la durée choisie. Le réseau principal n’est pas modifié.
+        </p>
+      </div>
+      <form className="form" onSubmit={submit} noValidate>
+        <div className="field">
+          <label htmlFor="temp-ssid">Nom du réseau de réunion</label>
+          <input id="temp-ssid" value={form.ssid} onChange={(event) => update('ssid', event.target.value)} maxLength="32" placeholder="Reunion-Equipe" autoFocus />
+        </div>
+        <div className="field">
+          <label htmlFor="temp-passphrase">Clé Wi-Fi (vide = générée automatiquement)</label>
+          <input id="temp-passphrase" value={form.passphrase} onChange={(event) => update('passphrase', event.target.value)} maxLength="63" autoComplete="off" placeholder="Laisser vide pour une clé aléatoire" />
+        </div>
+        <div className="field">
+          <label htmlFor="temp-duration">Suppression automatique après</label>
+          <select id="temp-duration" value={form.duration_minutes} onChange={(event) => update('duration_minutes', event.target.value)}>
+            {DURATION_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="temp-security">Sécurité</label>
+          <select id="temp-security" value={form.security_mode} onChange={(event) => update('security_mode', event.target.value)}>
+            <option value="wpa2-wpa3">WPA2/WPA3 transition</option>
+            <option value="wpa2">WPA2 seulement</option>
+            <option value="wpa3">WPA3 seulement</option>
+          </select>
+        </div>
+        <ModalError error={error} />
+        <div className="modal__actions">
+          <button type="button" className="btn btn--secondary" onClick={onClose}>Annuler</button>
+          <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? 'Création…' : 'Créer le réseau temporaire'}</button>
         </div>
       </form>
     </Modal>

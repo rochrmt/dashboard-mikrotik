@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Add,
   AlertTriangle,
   ArrowLeft,
   Bolt,
   CheckCircle,
+  Clock,
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Folder,
   Gears,
   List,
   Lock,
   Search,
+  Trash,
+  Users,
   Wifi,
 } from '@getpapillon/papicons';
 import { api } from '../api.js';
@@ -25,7 +31,7 @@ import {
   formatUptime,
   routerState,
 } from '../format.js';
-import { ProvisionModal, WifiModal } from './Modals.jsx';
+import { ProvisionModal, TempNetworkModal, WifiModal } from './Modals.jsx';
 
 function StatusPill({ router }) {
   const state = routerState(router);
@@ -53,6 +59,48 @@ function ActionButton({ icon: Icon, label, description, onClick, busy }) {
   );
 }
 
+function timeRemaining(expireAt) {
+  const end = new Date(expireAt).getTime();
+  const diff = end - Date.now();
+  if (Number.isNaN(end)) return '—';
+  if (diff <= 0) return 'expiré';
+  const minutes = Math.floor(diff / 60000);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days > 0) return `${days} j ${hours % 24} h`;
+  if (hours > 0) return `${hours} h ${String(minutes % 60).padStart(2, '0')} min`;
+  return `${minutes} min`;
+}
+
+function TempNetworkCard({ network, onDelete, onCopy, busy }) {
+  const [showKey, setShowKey] = useState(false);
+  const expiry = new Date(network.expire_at);
+  return (
+    <li className="temp-net">
+      <div className="temp-net__main">
+        <strong>{network.ssid}</strong>
+        <small>
+          fin {expiry.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+          {' · '}reste {timeRemaining(network.expire_at)}
+          {' · '}par {network.created_by}
+        </small>
+      </div>
+      <div className="temp-net__key">
+        <code>{showKey ? network.passphrase : '••••-••••-••••'}</code>
+        <button type="button" className="icon-button" aria-label={showKey ? 'Masquer la clé' : 'Afficher la clé'} onClick={() => setShowKey((value) => !value)}>
+          {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+        </button>
+        <button type="button" className="icon-button" aria-label="Copier la clé" onClick={() => onCopy(network)}>
+          <Copy size={16} />
+        </button>
+      </div>
+      <button type="button" className="btn btn--danger btn--small" onClick={() => onDelete(network)} disabled={busy}>
+        <Trash size={15} /> Supprimer
+      </button>
+    </li>
+  );
+}
+
 export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUnauthorized }) {
   const [busyAction, setBusyAction] = useState('');
   const [actionError, setActionError] = useState('');
@@ -61,6 +109,10 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
   const [diagnostics, setDiagnostics] = useState(null);
   const [activeDiagnostic, setActiveDiagnostic] = useState('system');
   const [modal, setModal] = useState('');
+  const [tempNetworks, setTempNetworks] = useState([]);
+  const [tempError, setTempError] = useState('');
+  const [tempBusy, setTempBusy] = useState(false);
+  const [, setClockTick] = useState(0);
 
   const metrics = router.monitoring || {};
   const interfaces = useMemo(() => router.zabbix?.interfaces_detail || [], [router]);
@@ -79,12 +131,28 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
     }
   }, [router.id]);
 
+  const loadTempNetworks = useCallback(async () => {
+    try {
+      const data = await api(`/api/routers/${router.id}/temp-networks`);
+      setTempNetworks(data.networks || []);
+      setTempError(data.router_error || '');
+    } catch {
+      setTempNetworks([]);
+    }
+  }, [router.id]);
+
   useEffect(() => {
     setDiagnostics(null);
     setTestResult(null);
     setActionError('');
     loadBackups();
-  }, [loadBackups, router.id]);
+    loadTempNetworks();
+  }, [loadBackups, loadTempNetworks, router.id]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setClockTick((tick) => tick + 1), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   async function runAction(action, callback, successMessage) {
     setBusyAction(action);
@@ -133,6 +201,36 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
     setModal('');
     onNotify('success', `Accès central installé et vérifié sur ${router.name}`);
     onRefresh(false);
+  }
+
+  async function submitTempNetwork(payload) {
+    const data = await api(`/api/routers/${router.id}/actions/temp-network`, { method: 'POST', body: payload });
+    await loadTempNetworks();
+    onNotify('success', `Réseau temporaire « ${data.network.ssid} » créé sur ${router.name}`);
+    return data.network;
+  }
+
+  async function deleteTempNetwork(network) {
+    if (!window.confirm(`Supprimer maintenant le réseau « ${network.ssid} » ? Les invités connectés seront déconnectés.`)) return;
+    setTempBusy(true);
+    try {
+      await api(`/api/routers/${router.id}/temp-networks/${network.iface}`, { method: 'DELETE' });
+      onNotify('success', `Réseau « ${network.ssid} » supprimé`);
+      await loadTempNetworks();
+    } catch (error) {
+      setActionError(guard(error));
+    } finally {
+      setTempBusy(false);
+    }
+  }
+
+  async function copyTempKey(network) {
+    try {
+      await navigator.clipboard.writeText(`Réseau : ${network.ssid}\nClé : ${network.passphrase}`);
+      onNotify('success', 'Nom et clé copiés');
+    } catch {
+      onNotify('error', 'Copie impossible dans ce navigateur');
+    }
   }
 
   async function copyVpnAddress() {
@@ -217,11 +315,34 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
           <ActionButton icon={Bolt} label="Tester la connexion SSH" description="Vérifier la clé centrale et lire le système" onClick={testSsh} busy={busyAction !== ''} />
           <ActionButton icon={Download} label="Créer une sauvegarde" description="Exporter .rsc et .backup vers le serveur" onClick={createBackup} busy={busyAction !== ''} />
           <ActionButton icon={Wifi} label="Configurer le Wi-Fi" description="SSID, clé, pays et sécurité WPA" onClick={() => setModal('wifi')} busy={busyAction !== ''} />
+          <ActionButton icon={Users} label="Réseau de réunion" description="Wi-Fi invité isolé, supprimé automatiquement" onClick={() => setModal('temp-network')} busy={busyAction !== ''} />
           <ActionButton icon={Search} label="Lire les diagnostics" description="Interfaces, adresses, WireGuard, routes et Wi-Fi" onClick={loadDiagnostics} busy={busyAction !== ''} />
         </div>
         {busyAction ? (
           <p className="busy-line"><Gears size={16} /> Action en cours: {{ test: 'test SSH', backup: 'sauvegarde', diagnostics: 'diagnostics' }[busyAction] || busyAction}. Ne fermez pas cette page.</p>
         ) : null}
+      </section>
+
+      <section className="panel">
+        <div className="panel__head">
+          <h2>Réseaux Wi-Fi temporaires</h2>
+          <button type="button" className="btn btn--secondary btn--small" onClick={() => setModal('temp-network')}>
+            <Add size={16} /> Nouveau réseau de réunion
+          </button>
+        </div>
+        {tempError ? <p className="inline-alert inline-alert--error"><AlertTriangle size={16} /> Lecture du routeur impossible: {tempError}</p> : null}
+        {tempNetworks.length ? (
+          <ul className="temp-net-list">
+            {tempNetworks.map((network) => (
+              <TempNetworkCard key={network.iface} network={network} onDelete={deleteTempNetwork} onCopy={copyTempKey} busy={tempBusy} />
+            ))}
+          </ul>
+        ) : (
+          <p className="empty-copy">
+            Aucun réseau temporaire actif. Créez un réseau de réunion isolé : il donne uniquement accès à Internet
+            et disparait automatiquement à l’heure prévue, sans jamais modifier le réseau principal.
+          </p>
+        )}
       </section>
 
       <section className="detail-grid detail-grid--lower">
@@ -304,6 +425,7 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
 
       {modal === 'wifi' ? <WifiModal router={router} onClose={() => setModal('')} onSubmit={submitWifi} /> : null}
       {modal === 'provision' ? <ProvisionModal router={router} onClose={() => setModal('')} onSubmit={submitProvision} /> : null}
+      {modal === 'temp-network' ? <TempNetworkModal router={router} onClose={() => setModal('')} onSubmit={submitTempNetwork} /> : null}
     </div>
   );
 }
