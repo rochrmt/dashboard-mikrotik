@@ -317,7 +317,7 @@ def provision_central_access(
             allow_agent=False,
         )
         timeout = settings.router_command_timeout
-        groups = run_ssh_command(client, "/user/group/print", timeout)
+        groups = run_ssh_command(client, "/user/group/print detail", timeout)
         group_policies = "ssh,ftp,read,write,test,sensitive,policy"
         if not routeros_print_has_name(groups, group_name):
             run_ssh_command(
@@ -330,7 +330,7 @@ def provision_central_access(
             f"/user/group/set [find name={ros_quote(group_name)}] policy={group_policies}",
             timeout,
         )
-        users = run_ssh_command(client, "/user/print", timeout)
+        users = run_ssh_command(client, "/user/print detail", timeout)
         if not routeros_print_has_name(users, central_username):
             temporary_password = random_password()
             run_ssh_command(
