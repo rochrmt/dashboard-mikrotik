@@ -2,6 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Cross, Info, Wifi } from '@getpapillon/papicons';
 import { api } from '../api.js';
 
+const WIFI_COUNTRIES = [
+  'Albania', 'Algeria', 'Argentina', 'Armenia', 'Australia', 'Austria', 'Azerbaijan',
+  'Bahrain', 'Belarus', 'Belgium', 'Bolivia', 'Bosnia Hercegovina', 'Brazil', 'Bulgaria',
+  'Canada', 'Chile', 'China', 'Colombia', 'Costa Rica', 'Croatia', 'Cyprus', 'Czech Republic',
+  'Denmark', 'Dominican Republic', 'Ecuador', 'Egypt', 'El Salvador', 'Estonia', 'Finland',
+  'France', 'Georgia', 'Germany', 'Greece', 'Guatemala', 'Honduras', 'Hong Kong', 'Hungary',
+  'Iceland', 'India', 'Indonesia', 'Ireland', 'Israel', 'Italy', 'Japan', 'Jordan', 'Kazakhstan',
+  'Kenya', 'Kuwait', 'Latvia', 'Lebanon', 'Liechtenstein', 'Lithuania', 'Luxembourg', 'Macedonia',
+  'Malaysia', 'Malta', 'Mexico', 'Moldova', 'Monaco', 'Morocco', 'Netherlands', 'New Zealand',
+  'Norway', 'Oman', 'Pakistan', 'Panama', 'Peru', 'Philippines', 'Poland', 'Portugal', 'Qatar',
+  'Romania', 'Russia', 'Saudi Arabia', 'Serbia', 'Singapore', 'Slovak Republic', 'Slovenia',
+  'South Africa', 'South Korea', 'Spain', 'Sweden', 'Switzerland', 'Taiwan', 'Thailand',
+  'Tunisia', 'Turkey', 'Ukraine', 'United Arab Emirates', 'United Kingdom', 'United States',
+  'Uruguay', 'Venezuela', 'Vietnam',
+];
+
 export function Modal({ title, children, onClose, wide = false }) {
   const firstFieldRef = useRef(null);
 
@@ -155,6 +171,7 @@ export function WifiModal({ router, onClose, onSubmit }) {
         <p>
           La console applique la configuration sur le paquet RouterOS <code>wifi</code>.
           {form.backup_before ? ' Une sauvegarde export et binaire sera créée avant modification.' : ' La sauvegarde préalable est désactivée.'}
+          {' '}Les clients sans fil devront se reconnecter avec la nouvelle clé.
         </p>
       </div>
       <form className="form form--grid" onSubmit={submit} noValidate>
@@ -167,7 +184,10 @@ export function WifiModal({ router, onClose, onSubmit }) {
         </div>
         <div className="field">
           <label htmlFor="wifi-country">Pays réglementaire</label>
-          <input id="wifi-country" value={form.country} onChange={(event) => update('country', event.target.value)} />
+          <input id="wifi-country" list="wifi-countries" value={form.country} onChange={(event) => update('country', event.target.value)} />
+          <datalist id="wifi-countries">
+            {WIFI_COUNTRIES.map((country) => <option key={country} value={country} />)}
+          </datalist>
         </div>
         <div className="field field--span">
           <label htmlFor="wifi-ssid">Nom du réseau Wi-Fi</label>
@@ -283,16 +303,17 @@ export function ProvisionModal({ router, onClose, onSubmit }) {
       <div className="modal__notice">
         <Info size={18} />
         <p>
-          Le mot de passe saisi sert une seule fois à installer la clé SSH centrale. Il n’est ni stocké ni écrit dans le journal.
+          Saisissez les identifiants administrateur <strong>du routeur MikroTik</strong> (ceux de WinBox/WebFig, pas ceux de cette console).
+          Le mot de passe sert une seule fois à installer la clé SSH centrale. Il n’est ni stocké ni écrit dans le journal.
         </p>
       </div>
       <form className="form" onSubmit={submit} noValidate>
         <div className="field">
-          <label htmlFor="provision-user">Utilisateur administrateur actuel</label>
+          <label htmlFor="provision-user">Utilisateur administrateur du routeur</label>
           <input id="provision-user" autoComplete="username" value={adminUsername} onChange={(event) => setAdminUsername(event.target.value)} autoFocus />
         </div>
         <div className="field">
-          <label htmlFor="provision-password">Mot de passe administrateur actuel</label>
+          <label htmlFor="provision-password">Mot de passe administrateur du routeur</label>
           <input id="provision-password" type="password" autoComplete="off" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} />
         </div>
         <ModalError error={error} />

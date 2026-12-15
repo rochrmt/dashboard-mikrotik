@@ -139,9 +139,12 @@ class WifiConfigureRequest(BaseModel):
     @field_validator("country")
     @classmethod
     def valid_country(cls, value: str) -> str:
-        if not COUNTRY_RE.match(value):
+        cleaned = " ".join(value.split())
+        if not COUNTRY_RE.match(cleaned):
             raise ValueError("Pays invalide")
-        return value
+        if cleaned.islower() or cleaned.isupper():
+            cleaned = cleaned.title()
+        return cleaned
 
 
 class ProvisionAccessRequest(BaseModel):

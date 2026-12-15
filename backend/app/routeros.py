@@ -34,7 +34,7 @@ def safe_router_filename(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "-", name).strip(".-") or "routeur"
 
 
-def run_ssh_command(client: paramiko.SSHClient, command: str, timeout: int, sensitive: bool = False) -> str:
+def run_ssh_command(client: paramiko.SSHClient, command: str, timeout: int, sensitive: bool = False, redact: tuple[str, ...] = ()) -> str:
     try:
         stdin, stdout, stderr = client.exec_command(command, timeout=timeout)
         out = stdout.read().decode("utf-8", "replace")
@@ -51,9 +51,13 @@ def run_ssh_command(client: paramiko.SSHClient, command: str, timeout: int, sens
         re.I,
     )
     if rc != 0 or bad:
-        if sensitive:
+        detail = combined[:500] or "erreur sans message"
+        for secret in redact:
+            if secret:
+                detail = detail.replace(secret, "***")
+        if sensitive and not redact:
             raise RouterOSSSHError("RouterOS a refusé la commande sensible")
-        raise RouterOSSSHError(f"RouterOS a refusé la commande: {combined[:500] or 'erreur sans message'}")
+        raise RouterOSSSHError(f"RouterOS a refusé la commande: {detail}")
     return out
 
 
@@ -113,12 +117,13 @@ class RouterOSClient:
         except Exception:
             pass
 
-    def run(self, command: str, timeout: int | None = None, sensitive: bool = False) -> str:
+    def run(self, command: str, timeout: int | None = None, sensitive: bool = False, redact: tuple[str, ...] = ()) -> str:
         return run_ssh_command(
             self.client,
             command,
             timeout or settings.router_command_timeout,
             sensitive=sensitive,
+            redact=redact,
         )
 
     def identity(self) -> str:
@@ -217,7 +222,7 @@ class RouterOSClient:
             f"security.authentication-types={auth_types} "
             f"security.passphrase={ros_quote(passphrase)}"
         )
-        self.run(command, sensitive=True)
+        self.run(command, sensitive=True, redact=(passphrase,))
         status = ""
         try:
             status = self.run("/interface wifi print")
@@ -305,17 +310,22 @@ def provision_central_access(
     remote_key_file = f"central-automation-{int(time.time())}.pub"
     imported = False
     try:
-        client.connect(
-            host,
-            port=port,
-            username=admin_username,
-            password=admin_password,
-            timeout=settings.router_ssh_timeout,
-            banner_timeout=settings.router_ssh_timeout,
-            auth_timeout=settings.router_ssh_timeout,
-            look_for_keys=False,
-            allow_agent=False,
-        )
+        try:
+            client.connect(
+                host,
+                port=port,
+                username=admin_username,
+                password=admin_password,
+                timeout=settings.router_ssh_timeout,
+                banner_timeout=settings.router_ssh_timeout,
+                auth_timeout=settings.router_ssh_timeout,
+                look_for_keys=False,
+                allow_agent=False,
+            )
+        except paramiko.AuthenticationException as exc:
+            raise RouterOSSSHError(
+                "Authentification refusée par le routeur. Saisissez le nom d'utilisateur et le mot de passe administrateur du routeur lui-même, pas ceux de la console."
+            ) from exc
         timeout = settings.router_command_timeout
         groups = run_ssh_command(client, "/user/group/print detail", timeout)
         group_policies = "ssh,ftp,read,write,test,sensitive,policy"
