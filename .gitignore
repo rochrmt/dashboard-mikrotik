@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/dist/
+backend/static/
+npm-debug.log*
+
+# Données locales et secrets
+.env
+*.env
+!.env.example
+backend/data/
+*.db
+*.sqlite
+*.sqlite3
+*.key
+*.pem
+*.crt
+*.csr
+
+# Sauvegardes et artefacts
+backups/
+*.backup
+*.rsc
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs
+*.log

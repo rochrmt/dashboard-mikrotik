@@ -1,0 +1,341 @@
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from .config import settings
+from .db import audit, connect, row_to_dict, rows_to_dicts, utcnow
+from .routeros import RouterOSClient, provision_central_access, safe_router_filename, test_router_connection
+from .schemas import ProvisionAccessRequest, RouterCreate, RouterUpdate, WifiConfigureRequest
+from .security import require_user, require_write_request
+from .zabbix import zabbix_client
+
+router = APIRouter(prefix="/api", tags=["routers"])
+
+
+def router_rows(enabled_only: bool = False) -> list[dict[str, Any]]:
+    query = "SELECT * FROM routers"
+    if enabled_only:
+        query += " WHERE enabled = 1"
+    query += " ORDER BY name COLLATE NOCASE"
+    with connect() as conn:
+        rows = conn.execute(query).fetchall()
+    return rows_to_dicts(rows)
+
+
+def get_router_or_404(router_id: int) -> dict[str, Any]:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM routers WHERE id = ?", (router_id,)).fetchone()
+    item = row_to_dict(row)
+    if not item:
+        raise HTTPException(status_code=404, detail="Routeur introuvable")
+    return item
+
+
+def zabbix_hosts_safe(force: bool = False) -> tuple[list[dict[str, Any]], str]:
+    try:
+        return zabbix_client.fetch_hosts(force=force), ""
+    except Exception as exc:
+        return [], str(exc)[:300]
+
+
+def zabbix_indexes(hosts: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    by_hostid: dict[str, Any] = {}
+    by_name: dict[str, Any] = {}
+    by_ip: dict[str, Any] = {}
+    for host in hosts:
+        by_hostid[str(host.get("hostid", ""))] = host
+        by_name[str(host.get("host", "")).lower()] = host
+        for iface in host.get("interfaces", []):
+            ip = iface.get("ip", "")
+            if ip:
+                by_ip[ip] = host
+    return by_hostid, by_name, by_ip
+
+
+def enrich_router(item: dict[str, Any], hosts: list[dict[str, Any]]) -> dict[str, Any]:
+    by_hostid, by_name, by_ip = zabbix_indexes(hosts)
+    zbx = None
+    if item.get("zabbix_hostid"):
+        zbx = by_hostid.get(str(item["zabbix_hostid"]))
+    if zbx is None:
+        zbx = by_name.get(str(item.get("name", "")).lower())
+    if zbx is None:
+        zbx = by_ip.get(str(item.get("vpn_ip", "")))
+    enriched = dict(item)
+    enriched["zabbix"] = zbx
+    enriched["monitoring"] = zbx.get("metrics", {}) if zbx else {}
+    enriched["zabbix_available"] = bool(
+        zbx and any(iface.get("available") == "1" for iface in zbx.get("interfaces", []))
+    )
+    return enriched
+
+
+def enrich_many(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+    hosts, error = zabbix_hosts_safe()
+    return [enrich_router(item, hosts) for item in items], error
+
+
+@router.get("/overview")
+def overview(user: dict = Depends(require_user)):
+    items = router_rows()
+    enriched, zbx_error = enrich_many(items)
+    online = sum(1 for item in enriched if item.get("monitoring", {}).get("icmp_ping") == 1.0)
+    snmp_available = sum(1 for item in enriched if item.get("zabbix_available"))
+    total_cpu = [item.get("monitoring", {}).get("cpu_utilization") for item in enriched]
+    cpu_values = [x for x in total_cpu if isinstance(x, (int, float))]
+    with connect() as conn:
+        recent_audit = rows_to_dicts(
+            conn.execute(
+                "SELECT * FROM audit_log ORDER BY ts DESC, id DESC LIMIT 12"
+            ).fetchall()
+        )
+    return {
+        "routers_total": len(items),
+        "routers_online": online,
+        "routers_snmp_available": snmp_available,
+        "cpu_average": round(sum(cpu_values) / len(cpu_values), 2) if cpu_values else None,
+        "zabbix": zabbix_client.status(),
+        "zabbix_error": zbx_error,
+        "recent_audit": recent_audit,
+    }
+
+
+@router.get("/routers")
+def list_routers(user: dict = Depends(require_user)):
+    items, zbx_error = enrich_many(router_rows())
+    return {"routers": items, "zabbix_error": zbx_error}
+
+
+@router.post("/routers")
+def create_router(payload: RouterCreate, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    now = utcnow()
+    try:
+        with connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO routers
+                (name, vpn_ip, ssh_username, ssh_port, model, routeros_version, site, notes, zabbix_hostid, enabled, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    payload.name,
+                    payload.vpn_ip,
+                    payload.ssh_username,
+                    payload.ssh_port,
+                    payload.model,
+                    payload.routeros_version,
+                    payload.site,
+                    payload.notes,
+                    payload.zabbix_hostid,
+                    1 if payload.enabled else 0,
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            router_id = int(cursor.lastrowid)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Un routeur avec ce nom ou cette IP existe déjà") from exc
+    audit(user["username"], "router.create", "success", router_id, payload.name, "Routeur ajouté à l'inventaire")
+    return {"router": enrich_router(get_router_or_404(router_id), zabbix_hosts_safe()[0])}
+
+
+@router.post("/routers/sync-zabbix")
+def sync_zabbix(user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    try:
+        hosts = zabbix_client.fetch_hosts(force=True)
+    except Exception as exc:
+        audit(user["username"], "router.sync_zabbix", "failure", detail=str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+    created = 0
+    updated = 0
+    skipped = 0
+    now = utcnow()
+    with connect() as conn:
+        for host in hosts:
+            name = host.get("host", "")
+            ip = ""
+            for iface in host.get("interfaces", []):
+                if iface.get("type") == "2" and iface.get("ip"):
+                    ip = iface["ip"]
+                    break
+            if not name or not ip:
+                skipped += 1
+                continue
+            metrics = host.get("metrics", {})
+            model = metrics.get("hardware_model", "").replace("RouterOS ", "")
+            ros_version = metrics.get("operating_system", "")
+            existing = conn.execute("SELECT * FROM routers WHERE name = ? OR vpn_ip = ?", (name, ip)).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE routers SET vpn_ip = ?, model = ?, routeros_version = ?, zabbix_hostid = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (ip, model, ros_version, str(host.get("hostid", "")), now, existing["id"]),
+                )
+                updated += 1
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO routers
+                    (name, vpn_ip, ssh_username, ssh_port, model, routeros_version, zabbix_hostid, enabled, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (
+                        name,
+                        ip,
+                        settings.router_ssh_username,
+                        settings.router_ssh_port,
+                        model,
+                        ros_version,
+                        str(host.get("hostid", "")),
+                        now,
+                        now,
+                    ),
+                )
+                created += 1
+        conn.commit()
+    detail = f"created={created}; updated={updated}; skipped={skipped}; zabbix_hosts={len(hosts)}"
+    audit(user["username"], "router.sync_zabbix", "success", detail=detail)
+    return {"created": created, "updated": updated, "skipped": skipped, "zabbix_hosts": len(hosts)}
+
+
+@router.get("/routers/{router_id}")
+def get_router(router_id: int, user: dict = Depends(require_user)):
+    item = enrich_router(get_router_or_404(router_id), zabbix_hosts_safe()[0])
+    return {"router": item}
+
+
+@router.patch("/routers/{router_id}")
+def update_router(router_id: int, payload: RouterUpdate, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    current = get_router_or_404(router_id)
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        return {"router": enrich_router(current, zabbix_hosts_safe()[0])}
+    allowed = {"name", "vpn_ip", "ssh_username", "ssh_port", "model", "routeros_version", "site", "notes", "zabbix_hostid", "enabled"}
+    assignments = []
+    values = []
+    for key, value in updates.items():
+        if key in allowed:
+            assignments.append(f"{key} = ?")
+            values.append(1 if key == "enabled" and value is True else 0 if key == "enabled" and value is False else value)
+    assignments.append("updated_at = ?")
+    values.append(utcnow())
+    values.append(router_id)
+    try:
+        with connect() as conn:
+            conn.execute(f"UPDATE routers SET {', '.join(assignments)} WHERE id = ?", values)
+            conn.commit()
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Nom ou IP déjà utilisé") from exc
+    audit(user["username"], "router.update", "success", router_id, current["name"], "Inventaire modifié")
+    return {"router": enrich_router(get_router_or_404(router_id), zabbix_hosts_safe()[0])}
+
+
+@router.post("/routers/{router_id}/actions/provision-access")
+def action_provision_access(router_id: int, payload: ProvisionAccessRequest, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    item = get_router_or_404(router_id)
+    try:
+        result = provision_central_access(
+            host=item["vpn_ip"],
+            port=int(item["ssh_port"]),
+            admin_username=payload.admin_username,
+            admin_password=payload.admin_password,
+            central_username=item["ssh_username"],
+        )
+        audit(user["username"], "router.provision_access", "success", router_id, item["name"], "Compte central provisionné et clé validée")
+        return result
+    except Exception as exc:
+        audit(user["username"], "router.provision_access", "failure", router_id, item["name"], str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+
+
+@router.post("/routers/{router_id}/actions/test-ssh")
+def action_test_ssh(router_id: int, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    item = get_router_or_404(router_id)
+    try:
+        result = test_router_connection(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"]))
+        with connect() as conn:
+            conn.execute(
+                "UPDATE routers SET model = COALESCE(NULLIF(?, ''), model), routeros_version = COALESCE(NULLIF(?, ''), routeros_version), updated_at = ? WHERE id = ?",
+                (result.get("board_name", ""), result.get("version", ""), utcnow(), router_id),
+            )
+            conn.commit()
+        audit(user["username"], "router.test_ssh", "success", router_id, item["name"], "Connexion SSH centrale validée")
+        return result
+    except Exception as exc:
+        audit(user["username"], "router.test_ssh", "failure", router_id, item["name"], str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+
+
+@router.get("/routers/{router_id}/diagnostics")
+def router_diagnostics(router_id: int, user: dict = Depends(require_user)):
+    item = get_router_or_404(router_id)
+    try:
+        with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+            return {"diagnostics": router.diagnostics()}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+
+
+@router.post("/routers/{router_id}/actions/backup")
+def action_backup(router_id: int, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    item = get_router_or_404(router_id)
+    try:
+        with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+            result = router.backup(item["name"])
+        files_summary = "; ".join(f"{f['filename']} ({f['size']} o)" for f in result["files"])
+        audit(user["username"], "router.backup", "success", router_id, item["name"], files_summary)
+        return result
+    except Exception as exc:
+        audit(user["username"], "router.backup", "failure", router_id, item["name"], str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+
+
+@router.get("/routers/{router_id}/backups")
+def list_backups(router_id: int, user: dict = Depends(require_user)):
+    item = get_router_or_404(router_id)
+    folder = Path(settings.backup_dir) / safe_router_filename(item["name"])
+    files = []
+    if folder.exists():
+        for path in sorted(folder.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            if path.is_file():
+                stat = path.stat()
+                files.append({"filename": path.name, "size": stat.st_size, "modified_at": int(stat.st_mtime)})
+    return {"files": files[:100]}
+
+
+@router.post("/routers/{router_id}/actions/wifi")
+def action_configure_wifi(router_id: int, payload: WifiConfigureRequest, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    item = get_router_or_404(router_id)
+    backup_info = None
+    try:
+        with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+            if payload.backup_before:
+                backup_info = router.backup(item["name"])
+            result = router.configure_wifi(
+                interface=payload.interface,
+                ssid=payload.ssid,
+                passphrase=payload.passphrase,
+                country=payload.country,
+                enabled=payload.enabled,
+                security_mode=payload.security_mode,
+            )
+        detail = f"interface={payload.interface}; ssid={payload.ssid}; enabled={payload.enabled}; backup={'yes' if backup_info else 'no'}"
+        audit(user["username"], "router.configure_wifi", "success", router_id, item["name"], detail)
+        return {"wifi": result, "backup": backup_info}
+    except Exception as exc:
+        audit(user["username"], "router.configure_wifi", "failure", router_id, item["name"], str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+
+
+@router.get("/audit")
+def list_audit(user: dict = Depends(require_user)):
+    with connect() as conn:
+        rows = rows_to_dicts(
+            conn.execute("SELECT * FROM audit_log ORDER BY ts DESC, id DESC LIMIT 200").fetchall()
+        )
+    return {"events": rows}

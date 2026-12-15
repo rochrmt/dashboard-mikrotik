@@ -1,0 +1,161 @@
+import ipaddress
+import re
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+
+ROUTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.#@-]{0,63}$")
+SSH_USER_RE = re.compile(r"^(?![.-])[A-Za-z0-9_.#@-]{1,63}[A-Za-z0-9]$")
+WIFI_IF_RE = re.compile(r"^wifi[1-9][0-9]*$")
+COUNTRY_RE = re.compile(r"^[A-Za-z][A-Za-z .'-]{1,63}$")
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=300)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=300)
+    new_password: str = Field(min_length=12, max_length=300)
+
+
+class RouterCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=64)
+    vpn_ip: str
+    ssh_username: str = "central-automation"
+    ssh_port: int = 22
+    model: str = ""
+    routeros_version: str = ""
+    site: str = ""
+    notes: str = ""
+    zabbix_hostid: str = ""
+    enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        if not ROUTER_NAME_RE.match(value):
+            raise ValueError("Nom de routeur invalide")
+        return value
+
+    @field_validator("vpn_ip")
+    @classmethod
+    def valid_vpn_ip(cls, value: str) -> str:
+        try:
+            ip = ipaddress.ip_address(value)
+        except ValueError as exc:
+            raise ValueError("Adresse IP VPN invalide") from exc
+        if ip.version != 4:
+            raise ValueError("Seule IPv4 est supportée")
+        return str(ip)
+
+    @field_validator("ssh_username")
+    @classmethod
+    def valid_ssh_username(cls, value: str) -> str:
+        if not SSH_USER_RE.match(value):
+            raise ValueError("Nom utilisateur SSH invalide")
+        return value
+
+    @field_validator("ssh_port")
+    @classmethod
+    def valid_port(cls, value: int) -> int:
+        if not 1 <= value <= 65535:
+            raise ValueError("Port SSH invalide")
+        return value
+
+
+class RouterUpdate(BaseModel):
+    name: str | None = None
+    vpn_ip: str | None = None
+    ssh_username: str | None = None
+    ssh_port: int | None = None
+    model: str | None = None
+    routeros_version: str | None = None
+    site: str | None = None
+    notes: str | None = None
+    zabbix_hostid: str | None = None
+    enabled: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str | None) -> str | None:
+        if value is not None and not ROUTER_NAME_RE.match(value):
+            raise ValueError("Nom de routeur invalide")
+        return value
+
+    @field_validator("vpn_ip")
+    @classmethod
+    def valid_vpn_ip(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        try:
+            ip = ipaddress.ip_address(value)
+        except ValueError as exc:
+            raise ValueError("Adresse IP VPN invalide") from exc
+        if ip.version != 4:
+            raise ValueError("Seule IPv4 est supportée")
+        return str(ip)
+
+    @field_validator("ssh_username")
+    @classmethod
+    def valid_ssh_username(cls, value: str | None) -> str | None:
+        if value is not None and not SSH_USER_RE.match(value):
+            raise ValueError("Nom utilisateur SSH invalide")
+        return value
+
+    @field_validator("ssh_port")
+    @classmethod
+    def valid_port(cls, value: int | None) -> int | None:
+        if value is not None and not 1 <= value <= 65535:
+            raise ValueError("Port SSH invalide")
+        return value
+
+
+class WifiConfigureRequest(BaseModel):
+    interface: str = "wifi1"
+    ssid: str = Field(min_length=1, max_length=32)
+    passphrase: str = Field(min_length=8, max_length=63)
+    country: str = Field(default="France", min_length=2, max_length=64)
+    enabled: bool = True
+    security_mode: Literal["wpa2", "wpa2-wpa3", "wpa3"] = "wpa2-wpa3"
+    backup_before: bool = True
+
+    @field_validator("interface")
+    @classmethod
+    def valid_wifi_interface(cls, value: str) -> str:
+        if not WIFI_IF_RE.match(value):
+            raise ValueError("Interface Wi-Fi invalide")
+        return value
+
+    @field_validator("ssid")
+    @classmethod
+    def valid_ssid(cls, value: str) -> str:
+        if any(ord(ch) < 32 for ch in value):
+            raise ValueError("SSID invalide")
+        return value
+
+    @field_validator("country")
+    @classmethod
+    def valid_country(cls, value: str) -> str:
+        if not COUNTRY_RE.match(value):
+            raise ValueError("Pays invalide")
+        return value
+
+
+class ProvisionAccessRequest(BaseModel):
+    admin_username: str = Field(default="admin", min_length=1, max_length=64)
+    admin_password: str = Field(min_length=1, max_length=300)
+
+    @field_validator("admin_username")
+    @classmethod
+    def valid_admin_username(cls, value: str) -> str:
+        if not SSH_USER_RE.match(value):
+            raise ValueError("Nom utilisateur administrateur invalide")
+        return value
+
+
+class ConfirmActionRequest(BaseModel):
+    confirm: bool = False
+    backup_before: bool = True

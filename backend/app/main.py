@@ -1,0 +1,114 @@
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .config import BASE_DIR, settings
+from .db import init_db
+from .routes_auth import router as auth_router
+from .routes_routers import router as routers_router
+
+STATIC_DIR = Path(os.getenv("STATIC_DIR", str(BASE_DIR / "static")))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings.effective_secret_key
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="Dashboard MikroTik",
+    version="1.0.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    lifespan=lifespan,
+)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request, exc: RequestValidationError):
+    safe_errors = []
+    for error in exc.errors():
+        safe_errors.append(
+            {
+                "type": error.get("type", "value_error"),
+                "loc": error.get("loc", []),
+                "msg": error.get("msg", "Valeur invalide"),
+            }
+        )
+    return JSONResponse(status_code=422, content={"detail": safe_errors})
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if request.url.path.startswith("/api"):
+        response.headers["Cache-Control"] = "no-store"
+    else:
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; "
+            "frame-ancestors 'none'; form-action 'self'"
+        )
+    return response
+
+
+app.include_router(auth_router)
+app.include_router(routers_router)
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "service": "dashboard-mikrotik"}
+
+
+if (STATIC_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+
+
+def index_file() -> Path:
+    return STATIC_DIR / "index.html"
+
+
+@app.get("/")
+def serve_index():
+    index = index_file()
+    if not index.exists():
+        return JSONResponse(
+            {
+                "ok": False,
+                "detail": "Frontend non compilé. Exécutez npm ci && npm run build puis copiez frontend/dist vers backend/static.",
+            },
+            status_code=503,
+        )
+    return FileResponse(index)
+
+
+@app.get("/{path:path}")
+def serve_spa(path: str):
+    if path.startswith("api"):
+        raise HTTPException(status_code=404, detail="Route API introuvable")
+    index = index_file()
+    if not index.exists():
+        raise HTTPException(status_code=503, detail="Frontend non compilé")
+    candidate = (STATIC_DIR / path).resolve()
+    try:
+        candidate.relative_to(STATIC_DIR.resolve())
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Introuvable")
+    if candidate.is_file():
+        return FileResponse(candidate)
+    return FileResponse(index)

@@ -1,0 +1,37 @@
+[Unit]
+Description=Dashboard MikroTik central
+Documentation=https://github.com/rochrmt/dashboard-mikrotik
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dashboard
+Group=dashboard
+WorkingDirectory=/opt/dashboard-mikrotik/backend
+EnvironmentFile=/etc/dashboard-mikrotik/dashboard.env
+ExecStart=/opt/dashboard-mikrotik/backend/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8787 --workers 1
+Restart=always
+RestartSec=3
+UMask=0027
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dashboard-mikrotik
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dashboard-mikrotik
+
+[Install]
+WantedBy=multi-user.target
