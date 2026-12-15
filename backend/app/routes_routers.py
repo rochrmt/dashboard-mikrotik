@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -7,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from .config import settings
 from .db import audit, connect, row_to_dict, rows_to_dicts, utcnow
 from .routeros import RouterOSClient, provision_central_access, safe_router_filename, test_router_connection
-from .schemas import ProvisionAccessRequest, RouterCreate, RouterUpdate, WifiConfigureRequest
+from .schemas import ProvisionAccessRequest, RouterCreate, RouterUpdate, TempNetworkCreate, WifiConfigureRequest
 from .security import require_user, require_write_request
 from .zabbix import zabbix_client
 
@@ -330,6 +331,122 @@ def action_configure_wifi(router_id: int, payload: WifiConfigureRequest, user: d
     except Exception as exc:
         audit(user["username"], "router.configure_wifi", "failure", router_id, item["name"], str(exc)[:500])
         raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+
+
+def generate_temp_passphrase() -> str:
+    import secrets as _secrets
+    import string as _string
+
+    alphabet = _string.ascii_lowercase + _string.digits
+    groups = []
+    for _ in range(3):
+        groups.append("".join(_secrets.choice(alphabet) for _ in range(4)))
+    return "-".join(groups)
+
+
+def delete_temp_network_everywhere(item: dict[str, Any], iface: str) -> None:
+    with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+        router.delete_temp_network(iface)
+    with connect() as conn:
+        conn.execute("DELETE FROM temp_networks WHERE router_id = ? AND iface = ?", (item["id"], iface))
+        conn.commit()
+
+
+@router.post("/routers/{router_id}/actions/temp-network")
+def action_create_temp_network(router_id: int, payload: TempNetworkCreate, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    item = get_router_or_404(router_id)
+    passphrase = payload.passphrase or generate_temp_passphrase()
+    expire_at = datetime.now(timezone.utc) + timedelta(minutes=payload.duration_minutes)
+    try:
+        with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+            result = router.create_temp_network(
+                ssid=payload.ssid,
+                passphrase=passphrase,
+                duration_minutes=payload.duration_minutes,
+                security_mode=payload.security_mode,
+            )
+    except Exception as exc:
+        audit(user["username"], "router.temp_network_create", "failure", router_id, item["name"], str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO temp_networks (router_id, iface, ssid, passphrase, subnet, enforcement, created_by, created_at, expire_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                router_id,
+                result["iface"],
+                payload.ssid,
+                passphrase,
+                result["subnet"],
+                result["enforcement"],
+                user["username"],
+                utcnow(),
+                expire_at.isoformat(timespec="seconds"),
+            ),
+        )
+        conn.commit()
+    audit(
+        user["username"], "router.temp_network_create", "success", router_id, item["name"],
+        f"ssid={payload.ssid}; iface={result['iface']}; duree={payload.duration_minutes}min; enforcement={result['enforcement']}",
+    )
+    return {
+        "network": {
+            "iface": result["iface"],
+            "ssid": payload.ssid,
+            "passphrase": passphrase,
+            "subnet": result["subnet"],
+            "enforcement": result["enforcement"],
+            "scheduler_error": result.get("scheduler_error", ""),
+            "expire_at": expire_at.isoformat(timespec="seconds"),
+            "duration_minutes": payload.duration_minutes,
+        }
+    }
+
+
+@router.get("/routers/{router_id}/temp-networks")
+def list_temp_networks(router_id: int, user: dict = Depends(require_user)):
+    item = get_router_or_404(router_id)
+    router_state: list[dict[str, Any]] = []
+    router_error = ""
+    try:
+        with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+            router_state = router.list_temp_networks()
+    except Exception as exc:
+        router_error = str(exc)[:240]
+
+    active_ifaces = {entry["iface"] for entry in router_state}
+    with connect() as conn:
+        rows = rows_to_dicts(
+            conn.execute("SELECT * FROM temp_networks WHERE router_id = ? ORDER BY expire_at", (router_id,)).fetchall()
+        )
+    stale = [row for row in rows if row["iface"] not in active_ifaces]
+    if stale and not router_error:
+        with connect() as conn:
+            for row in stale:
+                conn.execute("DELETE FROM temp_networks WHERE id = ?", (row["id"],))
+            conn.commit()
+        rows = [row for row in rows if row["iface"] in active_ifaces]
+
+    networks = []
+    for row in rows:
+        state = next((entry for entry in router_state if entry["iface"] == row["iface"]), {})
+        networks.append({**row, "disabled": state.get("disabled", False), "on_router": row["iface"] in active_ifaces})
+    return {"networks": networks, "router_error": router_error}
+
+
+@router.delete("/routers/{router_id}/temp-networks/{iface}")
+def delete_temp_network(router_id: int, iface: str, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    item = get_router_or_404(router_id)
+    try:
+        delete_temp_network_everywhere(item, iface)
+    except Exception as exc:
+        audit(user["username"], "router.temp_network_delete", "failure", router_id, item["name"], str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+    audit(user["username"], "router.temp_network_delete", "success", router_id, item["name"], f"iface={iface}")
+    return {"deleted": True, "iface": iface}
 
 
 @router.get("/audit")

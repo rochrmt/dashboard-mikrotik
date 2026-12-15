@@ -242,6 +242,218 @@ class RouterOSClient:
         except RouterOSSSHError:
             pass
 
+    # ---------- réseaux Wi-Fi temporaires ----------
+
+    TEMP_IFACE_RE = re.compile(r"^wfg[0-9a-f]{4,8}$")
+
+    def _wifi_interface_names(self) -> set[str]:
+        out = self.run("/interface wifi print")
+        names = set()
+        for line in out.splitlines():
+            match = re.search(r"\b(wfg[0-9a-f]{4,8}|wifi\d+)\b", line)
+            if match:
+                names.add(match.group(1))
+        return names
+
+    def _pick_guest_subnet(self) -> tuple[str, str]:
+        out = self.run("/ip address print")
+        used = set(re.findall(r"10\.99\.(\d{1,3})\.\d+/24", out))
+        for octet in list(range(10, 250)):
+            if str(octet) not in used:
+                return f"10.99.{octet}.0/24", f"10.99.{octet}.1"
+        raise RouterOSSSHError("Aucun sous-réseau invité disponible")
+
+    def _input_drop_position(self) -> str:
+        out = self.run("/ip firewall filter print where chain=input")
+        chosen = ""
+        for line in out.splitlines():
+            match = re.match(r"^\s*(\d+)\s", line)
+            if match:
+                chosen = match.group(1)
+                if "drop all not coming from LAN" in line:
+                    return match.group(1)
+        return chosen
+
+    def _router_clock(self) -> tuple[str, str]:
+        out = self.run("/system clock print")
+        time_match = re.search(r"time:\s*(\d{2}:\d{2}:\d{2})", out)
+        date_match = re.search(r"date:\s*([0-9]{4}-[0-9]{2}-[0-9]{2}|[a-z]{3}/\d{2}/\d{4})", out)
+        if not time_match or not date_match:
+            raise RouterOSSSHError("Horloge du routeur illisible")
+        return date_match.group(1), time_match.group(1)
+
+    def _cleanup_temp_objects(self, iface: str) -> None:
+        commands = [
+            f"/system scheduler remove [find name={iface}-fin]",
+            f"/ip firewall filter remove [find comment={iface}]",
+            f"/ip dhcp-server network remove [find comment={iface}]",
+            f"/ip dhcp-server remove [find name=dhcp-{iface}]",
+            f"/ip pool remove [find name=pool-{iface}]",
+            f"/ip address remove [find comment={iface}]",
+            f"/interface wifi remove [find name={iface}]",
+        ]
+        for command in commands:
+            try:
+                self.run(command, timeout=12)
+            except RouterOSSSHError:
+                pass
+
+    def create_temp_network(
+        self,
+        ssid: str,
+        passphrase: str,
+        duration_minutes: int,
+        security_mode: str,
+        master: str = "wifi1",
+    ) -> dict[str, Any]:
+        auth_types = {
+            "wpa2": "wpa2-psk",
+            "wpa2-wpa3": "wpa2-psk,wpa3-psk",
+            "wpa3": "wpa3-psk",
+        }[security_mode]
+
+        existing = self._wifi_interface_names()
+        iface = ""
+        for _ in range(20):
+            candidate = "wfg" + secrets.token_hex(2)
+            if candidate not in existing:
+                iface = candidate
+                break
+        if not iface:
+            raise RouterOSSSHError("Impossible d'allouer un nom d'interface invité")
+
+        subnet, gateway = self._pick_guest_subnet()
+        network_addr = subnet.split("/")[0]
+        pool_range = f"{gateway.rsplit('.', 1)[0]}.10-{gateway.rsplit('.', 1)[0]}.200"
+
+        try:
+            self.run(
+                f"/interface wifi add name={iface} master={master} disabled=no "
+                f"configuration.ssid={ros_quote(ssid)} configuration.country=France "
+                f"security.authentication-types={auth_types} security.passphrase={ros_quote(passphrase)}",
+                sensitive=True,
+                redact=(passphrase,),
+            )
+            self.run(f"/ip address add address={gateway}/24 interface={iface} comment={iface}")
+            self.run(f"/ip pool add name=pool-{iface} ranges={pool_range}")
+            self.run(
+                f"/ip dhcp-server add name=dhcp-{iface} interface={iface} "
+                f"address-pool=pool-{iface} lease-time=1h disabled=no"
+            )
+            self.run(
+                f"/ip dhcp-server network add address={subnet} gateway={gateway} "
+                f"dns-server={gateway} comment={iface}"
+            )
+            position = self._input_drop_position()
+            place = f" place-before={position}" if position else ""
+            self.run(
+                f"/ip firewall filter add chain=input action=accept in-interface={iface} "
+                f"protocol=udp dst-port=53,67 comment={iface}{place}"
+            )
+            position = self._input_drop_position()
+            place = f" place-before={position}" if position else ""
+            self.run(
+                f"/ip firewall filter add chain=input action=accept in-interface={iface} "
+                f"protocol=tcp dst-port=53 comment={iface}{place}"
+            )
+            for private_range in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"):
+                self.run(
+                    f"/ip firewall filter add chain=forward action=drop in-interface={iface} "
+                    f"dst-address={private_range} comment={iface}"
+                )
+        except Exception:
+            self._cleanup_temp_objects(iface)
+            raise
+
+        enforcement = "console"
+        scheduler_error = ""
+        try:
+            enforcement = self._schedule_temp_deletion(iface, duration_minutes)
+        except RouterOSSSHError as exc:
+            scheduler_error = str(exc)[:240]
+
+        return {
+            "iface": iface,
+            "ssid": ssid,
+            "subnet": subnet,
+            "gateway": gateway,
+            "master": master,
+            "enforcement": enforcement,
+            "scheduler_error": scheduler_error,
+        }
+
+    def _schedule_temp_deletion(self, iface: str, duration_minutes: int) -> str:
+        import datetime as _dt
+
+        date_str, time_str = self._router_clock()
+        if "/" in date_str:
+            month_map = {m: i + 1 for i, m in enumerate(
+                ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+            )}
+            mon, day, year = date_str.split("/")
+            router_now = _dt.datetime(int(year), month_map[mon[:3].lower()], int(day))
+        else:
+            year, month, day = date_str.split("-")
+            router_now = _dt.datetime(int(year), int(month), int(day))
+        hour, minute, second = (int(part) for part in time_str.split(":"))
+        router_now = router_now.replace(hour=hour, minute=minute, second=second)
+        end = router_now + _dt.timedelta(minutes=duration_minutes)
+        month_names = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+        start_date = f"{month_names[end.month - 1]}/{end.day:02d}/{end.year}"
+        start_time = end.strftime("%H:%M:%S")
+
+        script = (
+            f"/ip firewall filter remove [find comment={iface}]; "
+            f"/ip dhcp-server network remove [find comment={iface}]; "
+            f"/ip dhcp-server remove [find name=dhcp-{iface}]; "
+            f"/ip pool remove [find name=pool-{iface}]; "
+            f"/ip address remove [find comment={iface}]; "
+            f"/interface wifi remove [find name={iface}]; "
+            f"/system scheduler remove [find name={iface}-fin]"
+        )
+        try:
+            self.run(
+                f"/system scheduler add name={iface}-fin start-date={start_date} start-time={start_time} "
+                f"interval=0s on-event={ros_quote(script)} comment={iface} policy=read,write,test"
+            )
+            return "router"
+        except RouterOSSSHError as exc:
+            if "device-mode" in str(exc).lower():
+                raise RouterOSSSHError(
+                    "Le planificateur est bloqué par le device-mode du routeur ; la console assurera la suppression."
+                ) from exc
+            raise
+
+    def delete_temp_network(self, iface: str) -> dict[str, Any]:
+        if not self.TEMP_IFACE_RE.match(iface):
+            raise RouterOSSSHError("Nom d'interface invité invalide")
+        self._cleanup_temp_objects(iface)
+        return {"iface": iface, "deleted": True}
+
+    def list_temp_networks(self) -> list[dict[str, Any]]:
+        out = self.run("/interface wifi print detail")
+        networks: list[dict[str, Any]] = []
+        current: dict[str, Any] | None = None
+        for line in out.splitlines():
+            head = re.match(r"^\s*\d+\s+([A-ZXI ]*)\s*name=\"?([A-Za-z0-9_-]+)\"?", line)
+            if head:
+                if current and self.TEMP_IFACE_RE.match(current.get("iface", "")):
+                    networks.append(current)
+                flags = head.group(1) or ""
+                current = {
+                    "iface": head.group(2),
+                    "disabled": "X" in flags,
+                    "ssid": "",
+                }
+                continue
+            if current is not None:
+                ssid_match = re.search(r'\.ssid="([^"]*)"', line) or re.search(r"\.ssid=(\S+)", line)
+                if ssid_match:
+                    current["ssid"] = ssid_match.group(1)
+        if current and self.TEMP_IFACE_RE.match(current.get("iface", "")):
+            networks.append(current)
+        return networks
+
 
 def openssh_fingerprint(public_key: str) -> str:
     parts = public_key.split()

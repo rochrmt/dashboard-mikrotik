@@ -1,5 +1,7 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -9,18 +11,52 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import BASE_DIR, settings
-from .db import init_db
+from .db import connect, init_db, rows_to_dicts
 from .routes_auth import router as auth_router
-from .routes_routers import router as routers_router
+from .routes_routers import delete_temp_network_everywhere, router as routers_router
 
 STATIC_DIR = Path(os.getenv("STATIC_DIR", str(BASE_DIR / "static")))
+
+
+def cleanup_expired_temp_networks() -> None:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with connect() as conn:
+        expired = rows_to_dicts(
+            conn.execute("SELECT * FROM temp_networks WHERE expire_at <= ?", (now,)).fetchall()
+        )
+    for row in expired:
+        with connect() as conn:
+            router_row = conn.execute("SELECT * FROM routers WHERE id = ?", (row["router_id"],)).fetchone()
+        if not router_row:
+            with connect() as conn:
+                conn.execute("DELETE FROM temp_networks WHERE id = ?", (row["id"],))
+                conn.commit()
+            continue
+        item = {key: router_row[key] for key in router_row.keys()}
+        try:
+            delete_temp_network_everywhere(item, row["iface"])
+        except Exception:
+            pass
+
+
+async def temp_network_janitor() -> None:
+    while True:
+        try:
+            await asyncio.to_thread(cleanup_expired_temp_networks)
+        except Exception:
+            pass
+        await asyncio.sleep(60)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.effective_secret_key
     init_db()
-    yield
+    janitor = asyncio.create_task(temp_network_janitor())
+    try:
+        yield
+    finally:
+        janitor.cancel()
 
 
 app = FastAPI(

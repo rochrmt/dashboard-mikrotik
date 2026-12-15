@@ -67,6 +67,19 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS temp_networks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                router_id INTEGER NOT NULL REFERENCES routers(id) ON DELETE CASCADE,
+                iface TEXT NOT NULL,
+                ssid TEXT NOT NULL,
+                passphrase TEXT NOT NULL,
+                subnet TEXT NOT NULL,
+                enforcement TEXT NOT NULL DEFAULT 'console',
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expire_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS audit_log (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts TEXT NOT NULL,
@@ -78,6 +91,7 @@ def init_db() -> None:
                 detail TEXT NOT NULL DEFAULT ''
             );
 
+            CREATE INDEX IF NOT EXISTS idx_temp_networks_expiry ON temp_networks(expire_at);
             CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts DESC);
             CREATE INDEX IF NOT EXISTS idx_audit_router ON audit_log(router_id, ts DESC);
             CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);

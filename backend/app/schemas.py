@@ -147,6 +147,30 @@ class WifiConfigureRequest(BaseModel):
         return cleaned
 
 
+class TempNetworkCreate(BaseModel):
+    ssid: str = Field(min_length=1, max_length=32)
+    passphrase: str = Field(default="", max_length=63)
+    duration_minutes: int = Field(default=120, ge=5, le=10080)
+    security_mode: Literal["wpa2", "wpa2-wpa3", "wpa3"] = "wpa2-wpa3"
+
+    @field_validator("ssid")
+    @classmethod
+    def valid_temp_ssid(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or any(ord(ch) < 32 for ch in cleaned):
+            raise ValueError("SSID invalide")
+        return cleaned
+
+    @field_validator("passphrase")
+    @classmethod
+    def valid_temp_passphrase(cls, value: str) -> str:
+        if value and len(value) < 8:
+            raise ValueError("La clé Wi-Fi doit contenir au moins 8 caractères")
+        if any(ord(ch) < 32 for ch in value):
+            raise ValueError("Clé Wi-Fi invalide")
+        return value
+
+
 class ProvisionAccessRequest(BaseModel):
     admin_username: str = Field(default="admin", min_length=1, max_length=64)
     admin_password: str = Field(min_length=1, max_length=300)
