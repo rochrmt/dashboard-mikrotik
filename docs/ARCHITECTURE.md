@@ -103,3 +103,14 @@ Le mot de passe du backup binaire est `BACKUP_ENCRYPTION_KEY` dans `/etc/dashboa
 - L’application ne proxy pas WebFig : le navigateur ouvre directement `http://10.20.0.X` à travers le VPN.
 - L’API RouterOS n’est pas utilisée ; SSH suffit et évite d’exposer les ports `8728/8729`.
 - Les métriques Zabbix dépendent du modèle `Mikrotik by SNMP` et de la disponibilité SNMPv3.
+- `npm audit` signale des vulnérabilités modérées dans la chaîne `@getpapillon/papicons` → `react-native-svg` → `css-select` (composants de build frontend). Le frontend est compilé en fichiers statiques et les `node_modules` sont supprimés après le build : ces dépendances ne tournent pas en production. À réévaluer lors des mises à jour de Papicons.
+
+## Pare-feu du VPS
+
+Le script d’installation ouvre uniquement le port nécessaire dans UFW :
+
+```text
+10.20.0.1 8443/tcp on wg0   ALLOW   10.20.0.0/16   # Dashboard MikroTik HTTPS via VPN
+```
+
+La console n’est donc joignable que depuis les postes du réseau WireGuard d’administration, comme Zabbix sur le port 443.
