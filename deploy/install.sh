@@ -64,8 +64,8 @@ fi
 if [ ! -f "$CONFIG_DIR/central-automation_ed25519" ]; then
   ssh-keygen -q -t ed25519 -N '' -C 'dashboard-central-automation' -f "$CONFIG_DIR/central-automation_ed25519"
 fi
-chown root:dashboard "$CONFIG_DIR/central-automation_ed25519"
-chmod 0640 "$CONFIG_DIR/central-automation_ed25519"
+chown dashboard:dashboard "$CONFIG_DIR/central-automation_ed25519"
+chmod 0600 "$CONFIG_DIR/central-automation_ed25519"
 chown root:dashboard "$CONFIG_DIR/central-automation_ed25519.pub"
 chmod 0644 "$CONFIG_DIR/central-automation_ed25519.pub"
 
