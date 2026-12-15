@@ -146,6 +146,12 @@ EOF
   chown root:root "$BOOTSTRAP_FILE"
 fi
 
+chown -R dashboard:dashboard "$DATA_DIR"
+chmod 0750 "$DATA_DIR" "$DATA_DIR/router-backups"
+if [ -f "$DATA_DIR/dashboard.db" ]; then
+  chmod 0640 "$DATA_DIR/dashboard.db"
+fi
+
 install -m 0644 -o root -g root "$APP_ROOT/deploy/dashboard-mikrotik.service" /etc/systemd/system/dashboard-mikrotik.service
 install -m 0644 -o root -g root "$APP_ROOT/deploy/nginx-dashboard.conf" /etc/nginx/conf.d/dashboard-mikrotik.conf
 
@@ -155,6 +161,12 @@ systemctl restart dashboard-mikrotik.service
 
 nginx -t
 systemctl reload nginx.service
+
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+  if ! ufw status 2>/dev/null | grep -qE '10\.20\.0\.1[[:space:]]+8443/tcp'; then
+    ufw allow in on wg0 from 10.20.0.0/16 to 10.20.0.1 port 8443 proto tcp comment 'Dashboard MikroTik HTTPS via VPN' >/dev/null
+  fi
+fi
 
 for attempt in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8787/api/health >/dev/null 2>&1; then
