@@ -428,6 +428,15 @@ def list_temp_networks(router_id: int, user: dict = Depends(require_user)):
             for row in stale:
                 conn.execute("DELETE FROM temp_networks WHERE id = ?", (row["id"],))
             conn.commit()
+        for row in stale:
+            audit(
+                "console",
+                "router.temp_network_reconcile",
+                "success",
+                router_id,
+                item["name"],
+                f"iface={row['iface']}; ssid={row['ssid']}; absente du routeur, ligne oubliée",
+            )
         rows = [row for row in rows if row["iface"] in active_ifaces]
 
     networks = []

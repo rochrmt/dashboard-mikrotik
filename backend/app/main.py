@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -11,11 +12,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import BASE_DIR, settings
-from .db import connect, init_db, rows_to_dicts
+from .db import audit, connect, init_db, rows_to_dicts
 from .routes_auth import router as auth_router
 from .routes_routers import delete_temp_network_everywhere, router as routers_router
 
 STATIC_DIR = Path(os.getenv("STATIC_DIR", str(BASE_DIR / "static")))
+
+logger = logging.getLogger("dashboard-mikrotik.janitor")
 
 
 def cleanup_expired_temp_networks() -> None:
@@ -31,12 +34,29 @@ def cleanup_expired_temp_networks() -> None:
             with connect() as conn:
                 conn.execute("DELETE FROM temp_networks WHERE id = ?", (row["id"],))
                 conn.commit()
+            logger.info("Réseau temporaire %s oublié: routeur supprimé de la console", row["iface"])
             continue
         item = {key: router_row[key] for key in router_row.keys()}
         try:
             delete_temp_network_everywhere(item, row["iface"])
+        except Exception as exc:
+            logger.warning(
+                "Nettoyage du réseau temporaire %s (%s) impossible sur %s: %s",
+                row["iface"], row["ssid"], item["name"], str(exc)[:300],
+            )
+            continue
+        logger.info("Réseau temporaire expiré supprimé: %s (%s) sur %s", row["iface"], row["ssid"], item["name"])
+        try:
+            audit(
+                "console",
+                "router.temp_network_expire",
+                "success",
+                item["id"],
+                item["name"],
+                f"iface={row['iface']}; ssid={row['ssid']}; suppression automatique à l'expiration",
+            )
         except Exception:
-            pass
+            logger.warning("Audit du nettoyage %s impossible", row["iface"])
 
 
 async def temp_network_janitor() -> None:

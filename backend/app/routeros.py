@@ -428,6 +428,24 @@ class RouterOSClient:
         if not self.TEMP_IFACE_RE.match(iface):
             raise RouterOSSSHError("Nom d'interface invité invalide")
         self._cleanup_temp_objects(iface)
+        residue = []
+        checks = [
+            (f"/interface wifi print count-only where name={iface}", "interface"),
+            (f"/ip firewall filter print count-only where comment={iface}", "pare-feu"),
+            (f"/ip dhcp-server print count-only where name=dhcp-{iface}", "dhcp"),
+            (f"/ip address print count-only where comment={iface}", "adresse"),
+        ]
+        for command, label in checks:
+            try:
+                count = self.run(command, timeout=12).strip()
+            except RouterOSSSHError:
+                count = "?"
+            if count not in ("0", ""):
+                residue.append(f"{label}={count}")
+        if residue:
+            raise RouterOSSSHError(
+                f"Suppression incomplète de {iface} ({', '.join(residue)}) ; nouvelle tentative au prochain cycle"
+            )
         return {"iface": iface, "deleted": True}
 
     def list_temp_networks(self) -> list[dict[str, Any]]:
