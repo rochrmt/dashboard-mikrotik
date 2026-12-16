@@ -33,6 +33,7 @@ Routes principales :
 - `POST /api/routers/{id}/actions/backup` ;
 - `GET /api/routers/{id}/backups` ;
 - `POST /api/routers/{id}/actions/wifi` ;
+- `POST /api/routers/{id}/actions/identity` (renommage appliqué au routeur, visible dans WebFig) ;
 - `POST /api/routers/{id}/actions/temp-network` ;
 - `GET /api/routers/{id}/temp-networks` ;
 - `DELETE /api/routers/{id}/temp-networks/{iface}` ;
@@ -40,7 +41,7 @@ Routes principales :
 
 La documentation OpenAPI est volontairement désactivée en production.
 
-Un concierge asynchrone (`temp_network_janitor`) parcourt chaque minute les réseaux Wi-Fi temporaires expirés et les supprime du routeur puis de la base. La suppression vérifie l’absence de résidus sur le routeur ; en cas d’échec, la ligne est conservée et le nettoyage réessayé au cycle suivant. Succès et réconciliations sont tracés dans le journal d’audit avec l’acteur `console`, les erreurs dans le journal systemd.
+Un concierge asynchrone (`temp_network_janitor`) parcourt chaque minute les réseaux Wi-Fi temporaires expirés, et resynchronise toutes les dix minutes les identités des routeurs : un nom modifié directement sur le routeur (WebFig, CLI) est repris dans l'inventaire avec trace d'audit. et les supprime du routeur puis de la base. La suppression vérifie l’absence de résidus sur le routeur ; en cas d’échec, la ligne est conservée et le nettoyage réessayé au cycle suivant. Succès et réconciliations sont tracés dans le journal d’audit avec l’acteur `console`, les erreurs dans le journal systemd.
 
 ### SQLite
 
