@@ -19,6 +19,12 @@ from .routes_routers import delete_temp_network_everywhere, router as routers_ro
 STATIC_DIR = Path(os.getenv("STATIC_DIR", str(BASE_DIR / "static")))
 
 logger = logging.getLogger("dashboard-mikrotik.janitor")
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s [%(name)s] %(message)s"))
+    logger.addHandler(_handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
 
 
 def cleanup_expired_temp_networks() -> None:
