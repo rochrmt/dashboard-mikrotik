@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from .config import settings
 from .db import audit, connect, row_to_dict, rows_to_dicts, utcnow
 from .routeros import RouterOSClient, provision_central_access, safe_router_filename, test_router_connection
-from .schemas import ProvisionAccessRequest, RouterCreate, RouterUpdate, TempNetworkCreate, WifiConfigureRequest
+from .schemas import ProvisionAccessRequest, RouterCreate, RouterIdentityUpdate, RouterUpdate, TempNetworkCreate, WifiConfigureRequest
 from .security import require_user, require_write_request
 from .zabbix import zabbix_client
 
@@ -216,7 +216,12 @@ def update_router(router_id: int, payload: RouterUpdate, user: dict = Depends(re
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
         return {"router": enrich_router(current, zabbix_hosts_safe()[0])}
-    allowed = {"name", "vpn_ip", "ssh_username", "ssh_port", "model", "routeros_version", "site", "notes", "zabbix_hostid", "enabled"}
+    allowed = {"vpn_ip", "ssh_username", "ssh_port", "model", "routeros_version", "site", "notes", "zabbix_hostid", "enabled"}
+    if "name" in updates:
+        raise HTTPException(
+            status_code=400,
+            detail="Le nom du routeur se modifie via l'action « Identité » afin d'être appliqué au routeur lui-même",
+        )
     assignments = []
     values = []
     for key, value in updates.items():
@@ -234,6 +239,69 @@ def update_router(router_id: int, payload: RouterUpdate, user: dict = Depends(re
         raise HTTPException(status_code=409, detail="Nom ou IP déjà utilisé") from exc
     audit(user["username"], "router.update", "success", router_id, current["name"], "Inventaire modifié")
     return {"router": enrich_router(get_router_or_404(router_id), zabbix_hosts_safe()[0])}
+
+
+def sync_router_identity(item: dict[str, Any]) -> tuple[bool, str]:
+    """Lit l'identité réelle du routeur et met à jour l'inventaire si elle a changé.
+
+    Retourne (modifié, identité réelle). Lève une exception si le routeur est injoignable
+    ou si le nom réel entre en conflit avec un autre routeur de l'inventaire.
+    """
+    with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+        actual = router.identity()
+    if not actual or actual == item["name"]:
+        return False, actual
+    now = utcnow()
+    try:
+        with connect() as conn:
+            conn.execute("UPDATE routers SET name = ?, updated_at = ? WHERE id = ?", (actual, now, item["id"]))
+            conn.commit()
+    except sqlite3.IntegrityError as exc:
+        raise RuntimeError(f"le nom « {actual} » lu sur le routeur est déjà utilisé par un autre routeur de la console") from exc
+    audit(
+        "console",
+        "router.identity_sync",
+        "success",
+        item["id"],
+        actual,
+        f"Nom lu sur le routeur: « {item['name']} » → « {actual} » (modifié hors console, ex. WebFig)",
+    )
+    return True, actual
+
+
+@router.post("/routers/{router_id}/actions/identity")
+def action_set_identity(router_id: int, payload: RouterIdentityUpdate, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    item = get_router_or_404(router_id)
+    new_name = payload.name
+    with connect() as conn:
+        conflict = conn.execute("SELECT id FROM routers WHERE name = ? AND id != ?", (new_name, router_id)).fetchone()
+    if conflict:
+        raise HTTPException(status_code=409, detail="Un autre routeur de la console porte déjà ce nom")
+    previous_console_name = item["name"]
+    try:
+        with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+            previous_router_name = router.identity()
+            applied = router.set_identity(new_name) if previous_router_name != new_name else previous_router_name
+    except HTTPException:
+        raise
+    except Exception as exc:
+        audit(user["username"], "router.identity_set", "failure", router_id, item["name"], str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+    if applied != new_name:
+        audit(user["username"], "router.identity_set", "failure", router_id, item["name"], f"Relecture incohérente: {applied}")
+        raise HTTPException(status_code=502, detail="Le routeur n'a pas confirmé le nouveau nom")
+    with connect() as conn:
+        conn.execute("UPDATE routers SET name = ?, updated_at = ? WHERE id = ?", (applied, utcnow(), router_id))
+        conn.commit()
+    audit(
+        user["username"],
+        "router.identity_set",
+        "success",
+        router_id,
+        applied,
+        f"console « {previous_console_name} », routeur « {previous_router_name} » → « {applied} » (visible dans WebFig)",
+    )
+    return {"router": enrich_router(get_router_or_404(router_id), zabbix_hosts_safe()[0]), "applied": applied, "previous": previous_router_name}
 
 
 @router.post("/routers/{router_id}/actions/provision-access")

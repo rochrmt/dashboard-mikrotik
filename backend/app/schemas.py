@@ -66,6 +66,20 @@ class RouterCreate(BaseModel):
         return value
 
 
+class RouterIdentityUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def valid_identity(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not ROUTER_NAME_RE.match(cleaned):
+            raise ValueError(
+                "Nom invalide : lettres, chiffres, tirets, underscores et points uniquement, en commençant par une lettre ou un chiffre"
+            )
+        return cleaned
+
+
 class RouterUpdate(BaseModel):
     name: str | None = None
     vpn_ip: str | None = None

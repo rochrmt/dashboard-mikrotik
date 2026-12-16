@@ -15,6 +15,7 @@ import {
   Gears,
   List,
   Lock,
+  Pen,
   Search,
   Trash,
   Users,
@@ -31,7 +32,7 @@ import {
   formatUptime,
   routerState,
 } from '../format.js';
-import { ProvisionModal, TempNetworkModal, WifiModal } from './Modals.jsx';
+import { ProvisionModal, RouterInfoModal, TempNetworkModal, WifiModal } from './Modals.jsx';
 
 function StatusPill({ router }) {
   const state = routerState(router);
@@ -203,6 +204,19 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
     onRefresh(false);
   }
 
+  async function submitRouterInfo(payload) {
+    const renamed = payload.name !== router.name;
+    if (renamed) {
+      await api(`/api/routers/${router.id}/actions/identity`, { method: 'POST', body: { name: payload.name } });
+    }
+    if (payload.site !== (router.site || '') || payload.notes !== (router.notes || '')) {
+      await api(`/api/routers/${router.id}`, { method: 'PATCH', body: { site: payload.site, notes: payload.notes } });
+    }
+    setModal('');
+    onNotify('success', renamed ? `Routeur renommé « ${payload.name} » — visible dans WebFig` : 'Informations du routeur enregistrées');
+    onRefresh(false);
+  }
+
   async function submitTempNetwork(payload) {
     const data = await api(`/api/routers/${router.id}/actions/temp-network`, { method: 'POST', body: payload });
     await loadTempNetworks();
@@ -255,6 +269,9 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
           <p className="eyebrow">Routeur MikroTik</p>
           <div className="detail-hero__title">
             <h1>{router.name}</h1>
+            <button type="button" className="icon-button" title="Modifier les informations du routeur" aria-label="Modifier les informations du routeur" onClick={() => setModal('router-info')}>
+              <Pen size={17} />
+            </button>
             <StatusPill router={router} />
           </div>
           <p className="detail-hero__lead">
@@ -301,6 +318,7 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
             <Fact label="WinBox">{router.vpn_ip}</Fact>
             <Fact label="SSH central">{router.ssh_username}@{router.vpn_ip}:{router.ssh_port}</Fact>
             <Fact label="Site">{router.site}</Fact>
+            <Fact label="Notes">{router.notes}</Fact>
           </div>
         </article>
       </section>
@@ -426,6 +444,7 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
       {modal === 'wifi' ? <WifiModal router={router} onClose={() => setModal('')} onSubmit={submitWifi} /> : null}
       {modal === 'provision' ? <ProvisionModal router={router} onClose={() => setModal('')} onSubmit={submitProvision} /> : null}
       {modal === 'temp-network' ? <TempNetworkModal router={router} onClose={() => setModal('')} onSubmit={submitTempNetwork} /> : null}
+      {modal === 'router-info' ? <RouterInfoModal router={router} onClose={() => setModal('')} onSubmit={submitRouterInfo} /> : null}
     </div>
   );
 }

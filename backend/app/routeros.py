@@ -131,6 +131,10 @@ class RouterOSClient:
         match = re.search(r"name:\s*(.+)", out)
         return match.group(1).strip() if match else ""
 
+    def set_identity(self, name: str) -> str:
+        self.run(f"/system identity set name={ros_quote(name)}", timeout=15)
+        return self.identity()
+
     def resource(self) -> dict[str, str]:
         out = self.run("/system resource print")
         result: dict[str, str] = {}

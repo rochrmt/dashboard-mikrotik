@@ -1577,3 +1577,8 @@ tr:last-child td {
   min-width: 148px;
   text-align: center;
 }
+
+.field__hint {
+  color: var(--accent-dark);
+  font-size: 13px;
+}

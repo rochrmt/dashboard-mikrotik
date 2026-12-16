@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle, Clock, Copy, Cross, Info, Wifi } from '@getpapillon/papicons';
+import { AlertTriangle, CheckCircle, Clock, Copy, Cross, Info, Pen, Wifi } from '@getpapillon/papicons';
 import { api } from '../api.js';
 
 const WIFI_COUNTRIES = [
@@ -459,6 +459,74 @@ export function TempNetworkModal({ router, onClose, onSubmit }) {
         <div className="modal__actions">
           <button type="button" className="btn btn--secondary" onClick={onClose}>Annuler</button>
           <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? 'Création…' : 'Créer le réseau temporaire'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function RouterInfoModal({ router, onClose, onSubmit }) {
+  const [form, setForm] = useState({
+    name: router.name || '',
+    site: router.site || '',
+    notes: router.notes || '',
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  function update(key, value) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+    const name = form.name.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.#@-]{0,63}$/.test(name)) {
+      return setError('Nom invalide : lettres, chiffres, tirets, underscores et points, en commençant par une lettre ou un chiffre');
+    }
+    setBusy(true);
+    try {
+      await onSubmit({ name, site: form.site.trim(), notes: form.notes.trim() });
+    } catch (err) {
+      setError(err.message || 'Enregistrement refusé');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const nameChanged = form.name.trim() !== router.name;
+
+  return (
+    <Modal title={`Informations de ${router.name}`} onClose={onClose}>
+      <div className="modal__notice">
+        <Pen size={18} />
+        <p>
+          Le nom est appliqué immédiatement au routeur lui-même : il devient visible dans WebFig, WinBox et en SSH.
+          Inversement, si le nom est modifié directement sur le routeur, la console le reprend automatiquement.
+          Le site et les notes sont des repères internes à la console, sans effet sur le routeur.
+        </p>
+      </div>
+      <form className="form" onSubmit={submit} noValidate>
+        <div className="field">
+          <label htmlFor="info-name">Nom du routeur (identité RouterOS)</label>
+          <input id="info-name" value={form.name} onChange={(event) => update('name', event.target.value)} maxLength="64" autoFocus />
+          {nameChanged ? <small className="field__hint">Le routeur sera renommé immédiatement, y compris dans WebFig.</small> : null}
+        </div>
+        <div className="field">
+          <label htmlFor="info-site">Site (repère console)</label>
+          <input id="info-site" value={form.site} onChange={(event) => update('site', event.target.value)} maxLength="80" placeholder="Ex. Agence de Douala" />
+        </div>
+        <div className="field">
+          <label htmlFor="info-notes">Notes (repère console)</label>
+          <textarea id="info-notes" value={form.notes} onChange={(event) => update('notes', event.target.value)} maxLength="500" rows="3" placeholder="Contact sur place, particularités du site…" />
+        </div>
+        <ModalError error={error} />
+        <div className="modal__actions">
+          <button type="button" className="btn btn--secondary" onClick={onClose} disabled={busy}>Annuler</button>
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            {busy ? 'Application…' : nameChanged ? 'Renommer et enregistrer' : 'Enregistrer'}
+          </button>
         </div>
       </form>
     </Modal>

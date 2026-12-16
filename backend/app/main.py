@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import BASE_DIR, settings
 from .db import audit, connect, init_db, rows_to_dicts
 from .routes_auth import router as auth_router
-from .routes_routers import delete_temp_network_everywhere, router as routers_router
+from .routes_routers import delete_temp_network_everywhere, router as routers_router, sync_router_identity
 
 STATIC_DIR = Path(os.getenv("STATIC_DIR", str(BASE_DIR / "static")))
 
@@ -65,12 +65,36 @@ def cleanup_expired_temp_networks() -> None:
             logger.warning("Audit du nettoyage %s impossible", row["iface"])
 
 
+IDENTITY_SYNC_INTERVAL = 600
+
+
+def sync_router_identities() -> None:
+    with connect() as conn:
+        routers = rows_to_dicts(conn.execute("SELECT * FROM routers WHERE enabled = 1").fetchall())
+    for item in routers:
+        try:
+            changed, actual = sync_router_identity(item)
+        except Exception as exc:
+            logger.warning("Lecture de l'identité de « %s » impossible: %s", item["name"], str(exc)[:240])
+            continue
+        if changed:
+            logger.info("Identité synchronisée depuis le routeur: « %s » → « %s »", item["name"], actual)
+
+
 async def temp_network_janitor() -> None:
+    last_identity_sync = 0.0
     while True:
         try:
             await asyncio.to_thread(cleanup_expired_temp_networks)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Cycle de nettoyage des réseaux temporaires en échec: %s", str(exc)[:240])
+        loop = asyncio.get_running_loop()
+        if loop.time() - last_identity_sync >= IDENTITY_SYNC_INTERVAL:
+            last_identity_sync = loop.time()
+            try:
+                await asyncio.to_thread(sync_router_identities)
+            except Exception as exc:
+                logger.warning("Synchronisation des identités en échec: %s", str(exc)[:240])
         await asyncio.sleep(60)
 
 
