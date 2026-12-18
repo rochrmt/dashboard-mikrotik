@@ -468,9 +468,8 @@ class RouterOSClient:
     MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 
     def list_network_clients(self) -> dict[str, Any]:
-        fields = ["interface", "ssid", "mac-address", "dhcp-address", "dhcp-hostname",
-                  "uptime", "signal", "auth-type", "band", "tx-rate", "rx-rate"]
-        joined = " . \"|\" . ".join(f"[/interface wifi registration-table get $i {field}]" for field in fields)
+        fields = ["interface", "ssid", "mac-address", "uptime", "signal", "auth-type", "band", "tx-rate", "rx-rate"]
+        joined = " . \"|\" . ".join(f"[/interface wifi registration-table get $i value-name={field}]" for field in fields)
         out = self.run(f":foreach i in=[/interface wifi registration-table find] do={{ :put ({joined}) }}", timeout=15)
         clients: list[dict[str, Any]] = []
         for line in out.splitlines():
@@ -480,20 +479,36 @@ class RouterOSClient:
                     "interface": parts[0],
                     "ssid": parts[1],
                     "mac_address": parts[2].upper(),
-                    "ip": parts[3],
-                    "hostname": parts[4],
-                    "uptime": parts[5],
-                    "signal": parts[6],
-                    "auth_type": parts[7],
-                    "band": parts[8],
-                    "tx_rate": parts[9],
-                    "rx_rate": parts[10],
+                    "ip": "",
+                    "hostname": "",
+                    "uptime": parts[3],
+                    "signal": parts[4],
+                    "auth_type": parts[5],
+                    "band": parts[6],
+                    "tx_rate": parts[7],
+                    "rx_rate": parts[8],
                 })
+        lease_out = self.run(
+            ":foreach l in=[/ip dhcp-server lease find] do={ :do { :put ("
+            "[/ip dhcp-server lease get $l value-name=mac-address] . \"|\" . "
+            "[/ip dhcp-server lease get $l value-name=address] . \"|\" . "
+            "[/ip dhcp-server lease get $l value-name=host-name]) } on-error={ } }",
+            timeout=15,
+        )
+        leases: dict[str, tuple[str, str]] = {}
+        for line in lease_out.splitlines():
+            parts = line.strip().split("|")
+            if len(parts) >= 3 and self.MAC_RE.match(parts[0]):
+                leases[parts[0].upper()] = (parts[1], parts[2])
+        for client in clients:
+            lease = leases.get(client["mac_address"])
+            if lease:
+                client["ip"], client["hostname"] = lease
         out = self.run(
-            ":foreach i in=[/interface wifi access-list find where action=reject] do={ :put ("
-            "[/interface wifi access-list get $i mac-address] . \"|\" . "
-            "[/interface wifi access-list get $i comment] . \"|\" . "
-            "[/interface wifi access-list get $i disabled]) }",
+            ":foreach i in=[/interface wifi access-list find where action=reject] do={ :do { :put ("
+            "[/interface wifi access-list get $i value-name=mac-address] . \"|\" . "
+            "[/interface wifi access-list get $i value-name=comment] . \"|\" . "
+            "[/interface wifi access-list get $i value-name=disabled]) } on-error={ } }",
             timeout=15,
         )
         banned: list[dict[str, Any]] = []
