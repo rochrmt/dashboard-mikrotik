@@ -532,9 +532,36 @@ def list_clients(router_id: int, user: dict = Depends(require_user)):
     try:
         with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
             state = router.list_network_clients()
-        return {"clients": state["clients"], "banned": state["banned"], "router_error": ""}
     except Exception as exc:
         return {"clients": [], "banned": [], "router_error": str(exc)[:240]}
+    with connect() as conn:
+        rows = rows_to_dicts(
+            conn.execute(
+                "SELECT mac_address, hostname, note, banned_at FROM client_bans WHERE router_id=? AND active=1",
+                (router_id,),
+            ).fetchall()
+        )
+    ban_meta = {row["mac_address"]: row for row in rows}
+    for banned_entry in state["banned"]:
+        meta = ban_meta.get(banned_entry["mac_address"])
+        if meta:
+            banned_entry["hostname"] = meta["hostname"]
+    hostname_bans: dict[str, list[dict]] = {}
+    for row in rows:
+        if row["hostname"]:
+            hostname_bans.setdefault(row["hostname"].lower(), []).append(row)
+    for client in state["clients"]:
+        client["evasion_suspect"] = False
+        client["banned_before_as"] = ""
+        hostname = client.get("hostname") or ""
+        if not hostname:
+            continue
+        for row in hostname_bans.get(hostname.lower(), []):
+            if row["mac_address"] != client["mac_address"]:
+                client["evasion_suspect"] = True
+                client["banned_before_as"] = row["mac_address"]
+                break
+    return {"clients": state["clients"], "banned": state["banned"], "router_error": ""}
 
 
 @router.post("/routers/{router_id}/actions/ban-client")
@@ -546,6 +573,18 @@ def action_ban_client(router_id: int, payload: ClientBanRequest, user: dict = De
     except Exception as exc:
         audit(user["username"], "router.client_ban", "failure", router_id, item["name"], str(exc)[:500])
         raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO client_bans (router_id, mac_address, hostname, note, active, banned_by, banned_at, unbanned_at)
+            VALUES (?, ?, ?, ?, 1, ?, ?, '')
+            ON CONFLICT (router_id, mac_address) DO UPDATE SET
+                hostname=excluded.hostname, note=excluded.note, active=1,
+                banned_by=excluded.banned_by, banned_at=excluded.banned_at, unbanned_at=''
+            """,
+            (router_id, payload.mac_address, payload.hostname, payload.note, user["username"], utcnow()),
+        )
+        conn.commit()
     audit(
         user["username"],
         "router.client_ban",
@@ -566,6 +605,12 @@ def action_unban_client(router_id: int, payload: ClientUnbanRequest, user: dict 
     except Exception as exc:
         audit(user["username"], "router.client_unban", "failure", router_id, item["name"], str(exc)[:500])
         raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+    with connect() as conn:
+        conn.execute(
+            "UPDATE client_bans SET active=0, unbanned_at=? WHERE router_id=? AND mac_address=?",
+            (utcnow(), router_id, payload.mac_address),
+        )
+        conn.commit()
     audit(user["username"], "router.client_unban", "success", router_id, item["name"], f"mac={payload.mac_address}")
     return result
 

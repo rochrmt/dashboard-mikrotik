@@ -1634,6 +1634,27 @@ tr:last-child td {
   border-color: rgba(186, 67, 67, 0.25);
 }
 
+.client-row--suspect {
+  background: var(--warning-soft);
+  border-color: rgba(168, 102, 5, 0.35);
+}
+
+.client-row__warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--warning);
+  font-family: var(--sans) !important;
+  font-size: 12.5px !important;
+  line-height: 1.4;
+  margin-top: 3px;
+}
+
+.client-row__warning svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
 .client-row__main {
   flex: 1 1 220px;
   display: grid;

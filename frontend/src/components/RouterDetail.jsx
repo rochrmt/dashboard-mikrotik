@@ -275,7 +275,7 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
     if (!window.confirm(`Bannir « ${label} » du Wi-Fi ? L’appareil est déconnecté immédiatement et ne pourra plus se reconnecter à aucun réseau de ce routeur, jusqu’à réautorisation.`)) return;
     setClientsBusy(true);
     try {
-      await api(`/api/routers/${router.id}/actions/ban-client`, { method: 'POST', body: { mac_address: client.mac_address } });
+      await api(`/api/routers/${router.id}/actions/ban-client`, { method: 'POST', body: { mac_address: client.mac_address, hostname: client.hostname || '' } });
       onNotify('success', `${label} banni du Wi-Fi`);
       await loadClients();
     } catch (error) {
@@ -439,13 +439,19 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
             </h3>
             <ul className="client-list">
               {members.map((client) => (
-                <li className="client-row" key={client.mac_address}>
+                <li className={client.evasion_suspect ? 'client-row client-row--suspect' : 'client-row'} key={client.mac_address}>
                   <div className="client-row__main">
                     <strong>{client.hostname || client.mac_address}</strong>
                     <small>
                       {client.ip || 'pas d’adresse IP'} · {client.mac_address}
                       {client.hostname ? '' : ' · nom inconnu'}
                     </small>
+                    {client.evasion_suspect ? (
+                      <small className="client-row__warning">
+                        <AlertTriangle size={13} /> Cet appareil porte le nom d’un appareil déjà banni
+                        (sous {client.banned_before_as}) — il a peut-être changé d’adresse MAC pour contourner le bannissement.
+                      </small>
+                    ) : null}
                   </div>
                   <div className="client-row__meta">
                     <span title="Signal reçu">{client.signal ? `${client.signal} dBm` : '—'}</span>
@@ -469,7 +475,7 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
               {bannedClients.map((entry) => (
                 <li className="client-row client-row--banned" key={entry.mac_address}>
                   <div className="client-row__main">
-                    <strong>{entry.mac_address}</strong>
+                    <strong>{entry.hostname ? `${entry.hostname} · ` : ''}{entry.mac_address}</strong>
                     <small>{entry.comment || 'banni de tous les réseaux Wi-Fi du routeur'}</small>
                   </div>
                   <button type="button" className="btn btn--secondary btn--small" onClick={() => unbanClient(entry)} disabled={clientsBusy}>

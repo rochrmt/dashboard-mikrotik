@@ -289,6 +289,7 @@ MAC_ADDRESS_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 class ClientBanRequest(BaseModel):
     mac_address: str
     note: str = Field(default="", max_length=120)
+    hostname: str = Field(default="", max_length=120)
 
     @field_validator("mac_address")
     @classmethod
@@ -297,6 +298,12 @@ class ClientBanRequest(BaseModel):
         if not MAC_ADDRESS_RE.match(cleaned):
             raise ValueError("Adresse MAC invalide")
         return cleaned
+
+    @field_validator("hostname")
+    @classmethod
+    def valid_hostname(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        return cleaned.replace("|", "/").replace('"', "'")
 
     @field_validator("note")
     @classmethod

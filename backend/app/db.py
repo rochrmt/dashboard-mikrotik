@@ -91,7 +91,21 @@ def init_db() -> None:
                 detail TEXT NOT NULL DEFAULT ''
             );
 
+            CREATE TABLE IF NOT EXISTS client_bans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                router_id INTEGER NOT NULL REFERENCES routers(id) ON DELETE CASCADE,
+                mac_address TEXT NOT NULL,
+                hostname TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 1,
+                banned_by TEXT NOT NULL,
+                banned_at TEXT NOT NULL,
+                unbanned_at TEXT NOT NULL DEFAULT '',
+                UNIQUE (router_id, mac_address)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_temp_networks_expiry ON temp_networks(expire_at);
+            CREATE INDEX IF NOT EXISTS idx_client_bans_router ON client_bans(router_id, active);
             CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts DESC);
             CREATE INDEX IF NOT EXISTS idx_audit_router ON audit_log(router_id, ts DESC);
             CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
