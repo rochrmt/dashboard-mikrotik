@@ -185,6 +185,40 @@ class TempNetworkCreate(BaseModel):
         return value
 
 
+MAC_ADDRESS_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+
+
+class ClientBanRequest(BaseModel):
+    mac_address: str
+    note: str = Field(default="", max_length=120)
+
+    @field_validator("mac_address")
+    @classmethod
+    def valid_mac(cls, value: str) -> str:
+        cleaned = value.strip().upper()
+        if not MAC_ADDRESS_RE.match(cleaned):
+            raise ValueError("Adresse MAC invalide")
+        return cleaned
+
+    @field_validator("note")
+    @classmethod
+    def valid_note(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        return cleaned.replace("|", "/").replace('"', "'")
+
+
+class ClientUnbanRequest(BaseModel):
+    mac_address: str
+
+    @field_validator("mac_address")
+    @classmethod
+    def valid_mac(cls, value: str) -> str:
+        cleaned = value.strip().upper()
+        if not MAC_ADDRESS_RE.match(cleaned):
+            raise ValueError("Adresse MAC invalide")
+        return cleaned
+
+
 class ProvisionAccessRequest(BaseModel):
     admin_username: str = Field(default="admin", min_length=1, max_length=64)
     admin_password: str = Field(min_length=1, max_length=300)

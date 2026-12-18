@@ -18,6 +18,8 @@ import {
   Pen,
   Search,
   Trash,
+  User,
+  UserCross,
   Users,
   Wifi,
 } from '@getpapillon/papicons';
@@ -113,6 +115,10 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
   const [tempNetworks, setTempNetworks] = useState([]);
   const [tempError, setTempError] = useState('');
   const [tempBusy, setTempBusy] = useState(false);
+  const [clients, setClients] = useState([]);
+  const [bannedClients, setBannedClients] = useState([]);
+  const [clientsError, setClientsError] = useState('');
+  const [clientsBusy, setClientsBusy] = useState(false);
   const [, setClockTick] = useState(0);
 
   const metrics = router.monitoring || {};
@@ -142,13 +148,30 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
     }
   }, [router.id]);
 
+  const loadClients = useCallback(async () => {
+    try {
+      const data = await api(`/api/routers/${router.id}/clients`);
+      setClients(data.clients || []);
+      setBannedClients(data.banned || []);
+      setClientsError(data.router_error || '');
+    } catch {
+      setClientsError('Lecture impossible');
+    }
+  }, [router.id]);
+
   useEffect(() => {
     setDiagnostics(null);
     setTestResult(null);
     setActionError('');
     loadBackups();
     loadTempNetworks();
-  }, [loadBackups, loadTempNetworks, router.id]);
+    loadClients();
+  }, [loadBackups, loadTempNetworks, loadClients, router.id]);
+
+  useEffect(() => {
+    const timer = setInterval(() => loadClients(), 45000);
+    return () => clearInterval(timer);
+  }, [loadClients]);
 
   useEffect(() => {
     const timer = setInterval(() => setClockTick((tick) => tick + 1), 30000);
@@ -244,6 +267,35 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
       onNotify('success', 'Nom et clé copiés');
     } catch {
       onNotify('error', 'Copie impossible dans ce navigateur');
+    }
+  }
+
+  async function banClient(client) {
+    const label = client.hostname || client.mac_address;
+    if (!window.confirm(`Bannir « ${label} » du Wi-Fi ? L’appareil est déconnecté immédiatement et ne pourra plus se reconnecter à aucun réseau de ce routeur, jusqu’à réautorisation.`)) return;
+    setClientsBusy(true);
+    try {
+      await api(`/api/routers/${router.id}/actions/ban-client`, { method: 'POST', body: { mac_address: client.mac_address } });
+      onNotify('success', `${label} banni du Wi-Fi`);
+      await loadClients();
+    } catch (error) {
+      setActionError(guard(error));
+    } finally {
+      setClientsBusy(false);
+    }
+  }
+
+  async function unbanClient(entry) {
+    if (!window.confirm(`Réautoriser l’appareil ${entry.mac_address} à se connecter au Wi-Fi ?`)) return;
+    setClientsBusy(true);
+    try {
+      await api(`/api/routers/${router.id}/actions/unban-client`, { method: 'POST', body: { mac_address: entry.mac_address } });
+      onNotify('success', `${entry.mac_address} réautorisé`);
+      await loadClients();
+    } catch (error) {
+      setActionError(guard(error));
+    } finally {
+      setClientsBusy(false);
     }
   }
 
@@ -361,6 +413,73 @@ export default function RouterDetail({ router, onBack, onNotify, onRefresh, onUn
             et disparait automatiquement à l’heure prévue, sans jamais modifier le réseau principal.
           </p>
         )}
+      </section>
+
+      <section className="panel">
+        <div className="panel__head">
+          <h2>Utilisateurs du réseau</h2>
+          <button type="button" className="btn btn--secondary btn--small" onClick={loadClients} disabled={clientsBusy}>Actualiser</button>
+        </div>
+        {clientsError ? <p className="inline-alert inline-alert--error"><AlertTriangle size={16} /> Lecture du routeur impossible: {clientsError}</p> : null}
+        {!clientsError && clients.length === 0 && bannedClients.length === 0 ? (
+          <p className="empty-copy">
+            Aucun appareil connecté au Wi-Fi pour l’instant. Quand des utilisateurs se connecteront — au réseau
+            principal ou à un réseau de réunion — ils apparaitront ici groupés par réseau, avec la possibilité
+            de bannir un appareil indésirable.
+          </p>
+        ) : null}
+        {Object.entries(clients.reduce((groups, client) => {
+          const key = client.ssid || client.interface || 'Réseau inconnu';
+          (groups[key] = groups[key] || []).push(client);
+          return groups;
+        }, {})).map(([ssid, members]) => (
+          <div className="client-group" key={ssid}>
+            <h3 className="client-group__title">
+              <Wifi size={16} /> {ssid} <span>{members.length} connecté{members.length > 1 ? 's' : ''}</span>
+            </h3>
+            <ul className="client-list">
+              {members.map((client) => (
+                <li className="client-row" key={client.mac_address}>
+                  <div className="client-row__main">
+                    <strong>{client.hostname || client.mac_address}</strong>
+                    <small>
+                      {client.ip || 'pas d’adresse IP'} · {client.mac_address}
+                      {client.hostname ? '' : ' · nom inconnu'}
+                    </small>
+                  </div>
+                  <div className="client-row__meta">
+                    <span title="Signal reçu">{client.signal ? `${client.signal} dBm` : '—'}</span>
+                    <span title="Ancienneté de connexion">{client.uptime || '—'}</span>
+                    <span title="Bande">{client.band || '—'}</span>
+                  </div>
+                  <button type="button" className="btn btn--danger btn--small" onClick={() => banClient(client)} disabled={clientsBusy}>
+                    <UserCross size={15} /> Bannir
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {bannedClients.length ? (
+          <div className="client-group client-group--banned">
+            <h3 className="client-group__title">
+              <UserCross size={16} /> Appareils bannis <span>{bannedClients.length}</span>
+            </h3>
+            <ul className="client-list">
+              {bannedClients.map((entry) => (
+                <li className="client-row client-row--banned" key={entry.mac_address}>
+                  <div className="client-row__main">
+                    <strong>{entry.mac_address}</strong>
+                    <small>{entry.comment || 'banni de tous les réseaux Wi-Fi du routeur'}</small>
+                  </div>
+                  <button type="button" className="btn btn--secondary btn--small" onClick={() => unbanClient(entry)} disabled={clientsBusy}>
+                    <User size={15} /> Réautoriser
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </section>
 
       <section className="detail-grid detail-grid--lower">

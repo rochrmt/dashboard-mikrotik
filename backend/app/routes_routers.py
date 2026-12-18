@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from .config import settings
 from .db import audit, connect, row_to_dict, rows_to_dicts, utcnow
 from .routeros import RouterOSClient, provision_central_access, safe_router_filename, test_router_connection
-from .schemas import ProvisionAccessRequest, RouterCreate, RouterIdentityUpdate, RouterUpdate, TempNetworkCreate, WifiConfigureRequest
+from .schemas import ClientBanRequest, ClientUnbanRequest, ProvisionAccessRequest, RouterCreate, RouterIdentityUpdate, RouterUpdate, TempNetworkCreate, WifiConfigureRequest
 from .security import require_user, require_write_request
 from .zabbix import zabbix_client
 
@@ -524,6 +524,50 @@ def delete_temp_network(router_id: int, iface: str, user: dict = Depends(require
         raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
     audit(user["username"], "router.temp_network_delete", "success", router_id, item["name"], f"iface={iface}")
     return {"deleted": True, "iface": iface}
+
+
+@router.get("/routers/{router_id}/clients")
+def list_clients(router_id: int, user: dict = Depends(require_user)):
+    item = get_router_or_404(router_id)
+    try:
+        with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+            state = router.list_network_clients()
+        return {"clients": state["clients"], "banned": state["banned"], "router_error": ""}
+    except Exception as exc:
+        return {"clients": [], "banned": [], "router_error": str(exc)[:240]}
+
+
+@router.post("/routers/{router_id}/actions/ban-client")
+def action_ban_client(router_id: int, payload: ClientBanRequest, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    item = get_router_or_404(router_id)
+    try:
+        with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+            result = router.ban_client(payload.mac_address, payload.note)
+    except Exception as exc:
+        audit(user["username"], "router.client_ban", "failure", router_id, item["name"], str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+    audit(
+        user["username"],
+        "router.client_ban",
+        "success",
+        router_id,
+        item["name"],
+        f"mac={payload.mac_address}" + (f"; note={payload.note}" if payload.note else ""),
+    )
+    return result
+
+
+@router.post("/routers/{router_id}/actions/unban-client")
+def action_unban_client(router_id: int, payload: ClientUnbanRequest, user: dict = Depends(require_user), _: None = Depends(require_write_request)):
+    item = get_router_or_404(router_id)
+    try:
+        with RouterOSClient(item["vpn_ip"], item["ssh_username"], int(item["ssh_port"])) as router:
+            result = router.unban_client(payload.mac_address)
+    except Exception as exc:
+        audit(user["username"], "router.client_unban", "failure", router_id, item["name"], str(exc)[:500])
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+    audit(user["username"], "router.client_unban", "success", router_id, item["name"], f"mac={payload.mac_address}")
+    return result
 
 
 @router.get("/audit")

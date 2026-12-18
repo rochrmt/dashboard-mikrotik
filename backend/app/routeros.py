@@ -465,6 +465,72 @@ class RouterOSClient:
                 })
         return networks
 
+    MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+
+    def list_network_clients(self) -> dict[str, Any]:
+        fields = ["interface", "ssid", "mac-address", "dhcp-address", "dhcp-hostname",
+                  "uptime", "signal", "auth-type", "band", "tx-rate", "rx-rate"]
+        joined = " . \"|\" . ".join(f"[/interface wifi registration-table get $i {field}]" for field in fields)
+        out = self.run(f":foreach i in=[/interface wifi registration-table find] do={{ :put ({joined}) }}", timeout=15)
+        clients: list[dict[str, Any]] = []
+        for line in out.splitlines():
+            parts = line.strip().split("|")
+            if len(parts) == len(fields) and self.MAC_RE.match(parts[2]):
+                clients.append({
+                    "interface": parts[0],
+                    "ssid": parts[1],
+                    "mac_address": parts[2].upper(),
+                    "ip": parts[3],
+                    "hostname": parts[4],
+                    "uptime": parts[5],
+                    "signal": parts[6],
+                    "auth_type": parts[7],
+                    "band": parts[8],
+                    "tx_rate": parts[9],
+                    "rx_rate": parts[10],
+                })
+        out = self.run(
+            ":foreach i in=[/interface wifi access-list find where action=reject] do={ :put ("
+            "[/interface wifi access-list get $i mac-address] . \"|\" . "
+            "[/interface wifi access-list get $i comment] . \"|\" . "
+            "[/interface wifi access-list get $i disabled]) }",
+            timeout=15,
+        )
+        banned: list[dict[str, Any]] = []
+        for line in out.splitlines():
+            parts = line.strip().split("|")
+            if len(parts) == 3 and self.MAC_RE.match(parts[0]):
+                banned.append({
+                    "mac_address": parts[0].upper(),
+                    "comment": parts[1],
+                    "disabled": parts[2] == "true",
+                })
+        return {"clients": clients, "banned": banned}
+
+    def ban_client(self, mac: str, comment: str = "") -> dict[str, Any]:
+        mac = mac.upper()
+        if not self.MAC_RE.match(mac):
+            raise RouterOSSSHError("Adresse MAC invalide")
+        acl_comment = "banni-console" + (f": {comment}" if comment else "")
+        existing = self.run(
+            f"/interface wifi access-list print count-only where mac-address={mac} and action=reject",
+            timeout=12,
+        ).strip()
+        if existing in ("0", ""):
+            self.run(
+                f"/interface wifi access-list add mac-address={mac} action=reject comment={ros_quote(acl_comment)}",
+                timeout=12,
+            )
+        self.run(f"/interface wifi registration-table remove [find mac-address={mac}]", timeout=12)
+        return {"mac_address": mac, "banned": True}
+
+    def unban_client(self, mac: str) -> dict[str, Any]:
+        mac = mac.upper()
+        if not self.MAC_RE.match(mac):
+            raise RouterOSSSHError("Adresse MAC invalide")
+        self.run(f"/interface wifi access-list remove [find mac-address={mac} and action=reject]", timeout=12)
+        return {"mac_address": mac, "banned": False}
+
 
 def openssh_fingerprint(public_key: str) -> str:
     parts = public_key.split()
