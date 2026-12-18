@@ -1,5 +1,6 @@
 import ipaddress
 import re
+import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -8,7 +9,109 @@ from pydantic import BaseModel, Field, field_validator
 ROUTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.#@-]{0,63}$")
 SSH_USER_RE = re.compile(r"^(?![.-])[A-Za-z0-9_.#@-]{1,63}[A-Za-z0-9]$")
 WIFI_IF_RE = re.compile(r"^wifi[1-9][0-9]*$")
-COUNTRY_RE = re.compile(r"^[A-Za-z][A-Za-z .'-]{1,63}$")
+
+# Pays acceptes par le domaine reglementaire RouterOS (verifies sur le routeur reel).
+# RouterOS n'accepte que l'orthographe anglaise exacte, avec majuscules.
+ROUTEROS_COUNTRIES = frozenset({
+    "Afghanistan", "Albania", "Algeria", "Argentina", "Armenia", "Australia",
+    "Austria", "Azerbaijan", "Bahrain", "Belarus", "Belgium", "Belize", "Bolivia",
+    "Brazil", "Brunei Darussalam", "Bulgaria", "Burkina Faso", "Cambodia",
+    "Cameroon", "Canada", "Chile", "China", "Colombia", "Costa Rica", "Croatia",
+    "Cyprus", "Denmark", "Dominican Republic", "Ecuador", "Egypt", "El Salvador",
+    "Estonia", "Ethiopia", "Finland", "France", "Georgia", "Germany", "Ghana",
+    "Greece", "Guatemala", "Honduras", "Hong Kong", "Hungary", "Iceland", "India",
+    "Indonesia", "Ireland", "Israel", "Italy", "Ivory Coast", "Jamaica", "Japan",
+    "Jordan", "Kazakhstan", "Kenya", "Kuwait", "Latvia", "Lebanon",
+    "Liechtenstein", "Lithuania", "Luxembourg", "Malaysia", "Malta", "Mexico",
+    "Moldova", "Monaco", "Montenegro", "Morocco", "Namibia", "Nepal",
+    "Netherlands", "New Zealand", "Nicaragua", "Nigeria", "Norway", "Oman",
+    "Pakistan", "Panama", "Paraguay", "Peru", "Philippines", "Poland", "Portugal",
+    "Qatar", "Romania", "Russia", "Rwanda", "Saudi Arabia", "Senegal", "Serbia",
+    "Singapore", "Slovenia", "South Africa", "South Korea", "Spain", "Sri Lanka",
+    "Sweden", "Switzerland", "Taiwan", "Tanzania", "Thailand", "Togo", "Tunisia",
+    "Turkey", "Uganda", "Ukraine", "United Arab Emirates", "United Kingdom",
+    "United States", "Uruguay", "Venezuela", "Zimbabwe",
+})
+
+# Alias francais (sans accents, minuscules) vers l'orthographe anglaise RouterOS.
+COUNTRY_ALIASES = {
+    "cameroun": "Cameroon",
+    "allemagne": "Germany",
+    "espagne": "Spain",
+    "italie": "Italy",
+    "maroc": "Morocco",
+    "algerie": "Algeria",
+    "tunisie": "Tunisia",
+    "belgique": "Belgium",
+    "suisse": "Switzerland",
+    "pays-bas": "Netherlands",
+    "royaume-uni": "United Kingdom",
+    "etats-unis": "United States",
+    "cote d'ivoire": "Ivory Coast",
+    "senegal": "Senegal",
+    "afrique du sud": "South Africa",
+    "arabie saoudite": "Saudi Arabia",
+    "emirats arabes unis": "United Arab Emirates",
+    "republique dominicaine": "Dominican Republic",
+    "nouvelle-zelande": "New Zealand",
+    "coree du sud": "South Korea",
+    "grece": "Greece",
+    "pologne": "Poland",
+    "portugal": "Portugal",
+    "hongrie": "Hungary",
+    "autriche": "Austria",
+    "suede": "Sweden",
+    "norvege": "Norway",
+    "danemark": "Denmark",
+    "finlande": "Finland",
+    "irlande": "Ireland",
+    "israel": "Israel",
+    "egypte": "Egypt",
+    "kenya": "Kenya",
+    "nigeria": "Nigeria",
+    "tanzanie": "Tanzania",
+    "ethiopie": "Ethiopia",
+    "roumanie": "Romania",
+    "bulgarie": "Bulgaria",
+    "croatie": "Croatia",
+    "slovenie": "Slovenia",
+    "serbie": "Serbia",
+    "ukraine": "Ukraine",
+    "russie": "Russia",
+    "chine": "China",
+    "japon": "Japan",
+    "inde": "India",
+    "indonesie": "Indonesia",
+    "malaisie": "Malaysia",
+    "singapour": "Singapore",
+    "thailande": "Thailand",
+    "philippines": "Philippines",
+    "mexique": "Mexico",
+    "bresil": "Brazil",
+    "argentine": "Argentina",
+    "chili": "Chile",
+    "colombie": "Colombia",
+    "perou": "Peru",
+    "equateur": "Ecuador",
+    "guatemala": "Guatemala",
+    "luxembourg": "Luxembourg",
+}
+
+_COUNTRIES_BY_LOWER = {c.lower(): c for c in ROUTEROS_COUNTRIES}
+
+
+def normalize_country(value: str) -> str:
+    cleaned = " ".join(value.split())
+    ascii_cleaned = unicodedata.normalize("NFKD", cleaned).encode("ascii", "ignore").decode("ascii")
+    key = ascii_cleaned.lower().strip()
+    if key in COUNTRY_ALIASES:
+        return COUNTRY_ALIASES[key].strip()
+    if key in _COUNTRIES_BY_LOWER:
+        return _COUNTRIES_BY_LOWER[key]
+    raise ValueError(
+        f"Pays inconnu de RouterOS : {cleaned!r}. Utilisez le nom anglais (ex. Cameroon) "
+        "ou un nom francais courant (ex. Cameroun)."
+    )
 
 
 class LoginRequest(BaseModel):
@@ -153,12 +256,7 @@ class WifiConfigureRequest(BaseModel):
     @field_validator("country")
     @classmethod
     def valid_country(cls, value: str) -> str:
-        cleaned = " ".join(value.split())
-        if not COUNTRY_RE.match(cleaned):
-            raise ValueError("Pays invalide")
-        if cleaned.islower() or cleaned.isupper():
-            cleaned = cleaned.title()
-        return cleaned
+        return normalize_country(value)
 
 
 class TempNetworkCreate(BaseModel):
