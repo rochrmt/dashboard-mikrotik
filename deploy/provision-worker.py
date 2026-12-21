@@ -108,7 +108,21 @@ def build_rsc(name, ip, ssid, passphrase, country, wg_private, wg_server_public,
         f"/user set admin password={admin_password}",
         ':log info "console: provisionnement termine"',
     ]
-    return "\n".join(lines) + "\n"
+    return "\n".join(wrap_lines(lines)) + "\n"
+
+
+def wrap_lines(lines: list[str], first_number: int = 1) -> list[str]:
+    out = []
+    number = first_number
+    for line in lines:
+        if not line.startswith("/"):
+            out.append(line)
+            continue
+        label = re.sub(r"[^A-Za-z0-9 /_.-]", "", " ".join(line.split()[:3]))[:40]
+        out.append(f':do {{ {line} }} on-error={{ :put "ERREUR ligne {number} : {label}" }}')
+        number += 1
+    out.append(':put "Script termine : les lignes ERREUR ci-dessus sont a corriger"')
+    return out
 
 
 def op_create(req: dict) -> dict:
