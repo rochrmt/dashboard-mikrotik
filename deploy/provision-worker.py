@@ -183,11 +183,21 @@ def op_finalize(req: dict) -> dict:
     return {}
 
 
+def archive_secrets(name: str) -> None:
+    dest = Path("/root/mikrotik-admin/revoked-peers") / f"{name}-secrets-{time.strftime('%Y%m%d-%H%M%S')}"
+    dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for suffix in ("snmp", "router"):
+        src = SECRETS / f"{name}-{suffix}.env"
+        if src.exists():
+            os.replace(src, dest / src.name)
+
+
 def op_cancel(req: dict) -> dict:
     name = validate_name(req.get("name"))
     if not (RESULTS / f"router-{name}.json").exists():
         raise ValueError("aucun provisionnement en attente pour ce nom")
     subprocess.run([REMOVE_PEER, name], check=True, capture_output=True, text=True)
+    archive_secrets(name)
     remove_state(name)
     return {}
 
