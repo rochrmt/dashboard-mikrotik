@@ -16,7 +16,7 @@ ROUTEROS_COUNTRIES = frozenset({
     "Afghanistan", "Albania", "Algeria", "Argentina", "Armenia", "Australia",
     "Austria", "Azerbaijan", "Bahrain", "Belarus", "Belgium", "Belize", "Bolivia",
     "Brazil", "Brunei Darussalam", "Bulgaria", "Burkina Faso", "Cambodia",
-    "Cameroon", "Canada", "Chile", "China", "Colombia", "Costa Rica", "Croatia",
+    "Cameroon", "Canada", "Chad", "Chile", "China", "Colombia", "Costa Rica", "Croatia",
     "Cyprus", "Denmark", "Dominican Republic", "Ecuador", "Egypt", "El Salvador",
     "Estonia", "Ethiopia", "Finland", "France", "Georgia", "Germany", "Ghana",
     "Greece", "Guatemala", "Honduras", "Hong Kong", "Hungary", "Iceland", "India",
@@ -36,6 +36,7 @@ ROUTEROS_COUNTRIES = frozenset({
 # Alias francais (sans accents, minuscules) vers l'orthographe anglaise RouterOS.
 COUNTRY_ALIASES = {
     "cameroun": "Cameroon",
+    "tchad": "Chad",
     "allemagne": "Germany",
     "espagne": "Spain",
     "italie": "Italy",
