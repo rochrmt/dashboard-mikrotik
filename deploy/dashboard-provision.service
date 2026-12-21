@@ -1,0 +1,13 @@
+[Unit]
+Description=Provisionnement de routeurs MikroTik demandé par la console
+After=wg-quick@wg0.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dashboard-mikrotik/backend/.venv/bin/python /opt/dashboard-mikrotik/deploy/provision-worker.py
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true

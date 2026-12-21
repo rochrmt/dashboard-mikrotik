@@ -340,3 +340,56 @@ class ProvisionAccessRequest(BaseModel):
 class ConfirmActionRequest(BaseModel):
     confirm: bool = False
     backup_before: bool = True
+
+
+PROVISION_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{1,40}$")
+PROVISION_SSID_RE = re.compile(r"^[A-Za-z0-9 ._@#+-]{1,32}$")
+PROVISION_PASS_RE = re.compile(r"^[A-Za-z0-9._@#+=:,;!%^&*()\[\]{}<>~ -]{8,63}$")
+
+
+class ProvisionNewRouter(BaseModel):
+    name: str
+    vpn_ip: str = ""
+    site: str = Field(default="", max_length=120)
+    ssid: str = "WIFI MSP"
+    passphrase: str = ""
+    country: str = "Cameroon"
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        if not PROVISION_NAME_RE.match(value):
+            raise ValueError("Nom invalide : lettres, chiffres et tirets uniquement (2 à 41 caractères)")
+        return value
+
+    @field_validator("vpn_ip")
+    @classmethod
+    def valid_ip(cls, value: str) -> str:
+        if not value:
+            return value
+        try:
+            ip = ipaddress.ip_address(value)
+        except ValueError as exc:
+            raise ValueError("Adresse IP VPN invalide") from exc
+        if ip.version != 4 or ip not in ipaddress.ip_network("10.20.0.0/16") or str(ip) in ("10.20.0.0", "10.20.0.1", "10.20.0.250", "10.20.255.255"):
+            raise ValueError("L'adresse doit appartenir à 10.20.0.0/16 et ne pas être réservée")
+        return str(ip)
+
+    @field_validator("ssid")
+    @classmethod
+    def valid_ssid(cls, value: str) -> str:
+        if not PROVISION_SSID_RE.match(value):
+            raise ValueError("Nom Wi-Fi invalide : lettres, chiffres, espace et . _ @ # + - (32 caractères max)")
+        return value
+
+    @field_validator("passphrase")
+    @classmethod
+    def valid_passphrase(cls, value: str) -> str:
+        if value and not PROVISION_PASS_RE.match(value):
+            raise ValueError("Clé Wi-Fi invalide : 8 à 63 caractères, sans guillemet, antislash, $ ni ?")
+        return value
+
+    @field_validator("country")
+    @classmethod
+    def valid_country(cls, value: str) -> str:
+        return normalize_country(value)

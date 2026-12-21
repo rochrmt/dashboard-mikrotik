@@ -17,6 +17,7 @@ import {
 import { api } from '../api.js';
 import { formatDateTime, formatPercent } from '../format.js';
 import { AddRouterModal, ChangePasswordModal } from './Modals.jsx';
+import { NewRouterWizard } from './Provisioning.jsx';
 import RouterCard from './RouterCard.jsx';
 import RouterDetail from './RouterDetail.jsx';
 
@@ -86,7 +87,7 @@ function AuditList({ events, compact = false }) {
   );
 }
 
-function Overview({ overview, routers, auditEvents, onOpenRouter, onSync, onAdd, syncBusy, zabbixError }) {
+function Overview({ overview, routers, auditEvents, onOpenRouter, onSync, onAdd, onWizard, syncBusy, zabbixError }) {
   return (
     <div className="overview-page">
       <header className="page-head">
@@ -101,8 +102,11 @@ function Overview({ overview, routers, auditEvents, onOpenRouter, onSync, onAdd,
           <button type="button" className="btn btn--secondary" onClick={onSync} disabled={syncBusy}>
             <Search size={16} /> {syncBusy ? 'Synchronisation…' : 'Synchroniser Zabbix'}
           </button>
-          <button type="button" className="btn btn--primary" onClick={onAdd}>
-            <Add size={16} /> Ajouter un routeur
+          <button type="button" className="btn btn--secondary" onClick={onAdd}>
+            <Add size={16} /> Ajouter un routeur existant
+          </button>
+          <button type="button" className="btn btn--primary" onClick={onWizard}>
+            <Add size={16} /> Nouveau routeur
           </button>
         </div>
       </header>
@@ -318,6 +322,7 @@ export default function Dashboard({ user, onLogout, onUnauthorized }) {
               onOpenRouter={openRouter}
               onSync={syncZabbix}
               onAdd={() => setModal('add-router')}
+              onWizard={() => setModal('wizard')}
               syncBusy={syncBusy}
               zabbixError={zabbixError}
             />
@@ -326,6 +331,7 @@ export default function Dashboard({ user, onLogout, onUnauthorized }) {
       </div>
 
       {modal === 'add-router' ? <AddRouterModal onClose={() => setModal('')} onSubmit={createRouter} /> : null}
+      {modal === 'wizard' ? <NewRouterWizard onClose={() => setModal('')} onDone={() => refresh(false)} onNotify={notify} /> : null}
       {modal === 'password' ? (
         <ChangePasswordModal
           onClose={() => setModal('')}

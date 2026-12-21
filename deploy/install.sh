@@ -152,10 +152,19 @@ if [ -f "$DATA_DIR/dashboard.db" ]; then
   chmod 0640 "$DATA_DIR/dashboard.db"
 fi
 
+install -d -m 0750 -o root -g dashboard "$DATA_DIR/provision/results"
+install -d -m 0700 -o dashboard -g dashboard "$DATA_DIR/provision/requests"
+chmod 0750 "$DATA_DIR/provision"
+chown root:dashboard "$DATA_DIR/provision"
+chmod 0700 "$APP_ROOT/deploy/provision-worker.py"
+
 install -m 0644 -o root -g root "$APP_ROOT/deploy/dashboard-mikrotik.service" /etc/systemd/system/dashboard-mikrotik.service
+install -m 0644 -o root -g root "$APP_ROOT/deploy/dashboard-provision.service" /etc/systemd/system/dashboard-provision.service
+install -m 0644 -o root -g root "$APP_ROOT/deploy/dashboard-provision.path" /etc/systemd/system/dashboard-provision.path
 install -m 0644 -o root -g root "$APP_ROOT/deploy/nginx-dashboard.conf" /etc/nginx/conf.d/dashboard-mikrotik.conf
 
 systemctl daemon-reload
+systemctl enable --now dashboard-provision.path
 systemctl enable dashboard-mikrotik.service
 systemctl restart dashboard-mikrotik.service
 

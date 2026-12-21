@@ -1678,3 +1678,15 @@ tr:last-child td {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+
+.wizard { display: grid; gap: 14px; }
+.wizard h3 { margin: 0 0 6px; font-size: 15px; }
+.wizard__secrets { border: 1px solid var(--border, #d9dee7); border-radius: 10px; padding: 12px 14px; background: #fffbe6; }
+.wizard__secrets p { margin: 0 0 8px; font-size: 13px; }
+.secret-line { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.secret-line span { min-width: 210px; font-size: 13px; }
+.secret-line code, .wizard__steps code { font-family: Consolas, monospace; background: #f2f4f8; padding: 2px 6px; border-radius: 5px; word-break: break-all; }
+.wizard__steps { display: grid; gap: 12px; padding-left: 20px; margin: 0; }
+.wizard__steps li { display: grid; gap: 4px; }
+.wizard__pending { margin-bottom: 14px; }
+.wizard__pending-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #eceff4; }

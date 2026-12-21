@@ -5,7 +5,7 @@ import { api } from '../api.js';
 // Pays verifies contre le domaine reglementaire du routeur (orthographe anglaise exacte).
 // Les noms francais courants (Cameroun, Maroc, Espagne...) sont aussi acceptes :
 // le serveur les traduit automatiquement.
-const WIFI_COUNTRIES = [
+export const WIFI_COUNTRIES = [
   'Afghanistan', 'Albania', 'Algeria', 'Argentina', 'Armenia', 'Australia', 'Austria',
   'Azerbaijan', 'Bahrain', 'Belarus', 'Belgium', 'Belize', 'Bolivia', 'Brazil',
   'Brunei Darussalam', 'Bulgaria', 'Burkina Faso', 'Cambodia', 'Cameroon', 'Canada',

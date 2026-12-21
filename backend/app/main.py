@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import BASE_DIR, settings
 from .db import audit, connect, init_db, rows_to_dicts
 from .routes_auth import router as auth_router
+from .routes_provision import router as provision_router
 from .routes_routers import delete_temp_network_everywhere, router as routers_router, sync_router_identity
 
 STATIC_DIR = Path(os.getenv("STATIC_DIR", str(BASE_DIR / "static")))
@@ -154,6 +155,7 @@ async def security_headers(request, call_next):
 
 app.include_router(auth_router)
 app.include_router(routers_router)
+app.include_router(provision_router)
 
 
 @app.get("/api/health")

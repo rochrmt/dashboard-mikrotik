@@ -1,0 +1,9 @@
+[Unit]
+Description=Surveille les demandes de provisionnement de routeurs
+
+[Path]
+PathExistsGlob=/var/lib/dashboard-mikrotik/provision/requests/*.json
+Unit=dashboard-provision.service
+
+[Install]
+WantedBy=multi-user.target

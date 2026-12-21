@@ -127,6 +127,41 @@ class ZabbixClient:
             self._cache_time = now
         return enriched
 
+    def create_snmp_host(self, name: str, ip: str, user: str, auth: str, priv: str) -> str:
+        groups = self.authed_api("hostgroup.get", {"output": ["groupid"], "filter": {"name": "MikroTik routers"}})
+        templates = self.authed_api("template.get", {"output": ["templateid"], "filter": {"host": "Mikrotik by SNMP"}})
+        if not groups or not templates:
+            raise ZabbixError("Groupe « MikroTik routers » ou modèle « Mikrotik by SNMP » introuvable dans Zabbix")
+        existing = self.authed_api("host.get", {"output": ["hostid"], "filter": {"host": name}})
+        if existing:
+            return existing[0]["hostid"]
+        result = self.authed_api(
+            "host.create",
+            {
+                "host": name,
+                "groups": [{"groupid": groups[0]["groupid"]}],
+                "templates": [{"templateid": templates[0]["templateid"]}],
+                "interfaces": [
+                    {
+                        "type": 2, "main": 1, "useip": 1, "ip": ip, "dns": "", "port": "161",
+                        "details": {
+                            "version": 3, "bulk": 1, "securitylevel": 2, "securityname": user,
+                            "authprotocol": 1, "authpassphrase": auth,
+                            "privprotocol": 1, "privpassphrase": priv, "contextname": "",
+                        },
+                    }
+                ],
+            },
+        )
+        with self._cache_lock:
+            self._cache_hosts = None
+        return result["hostids"][0]
+
+    def delete_host(self, hostid: str) -> None:
+        self.authed_api("host.delete", [hostid])
+        with self._cache_lock:
+            self._cache_hosts = None
+
     def status(self) -> dict[str, Any]:
         try:
             version = self.api("apiinfo.version", {}, auth="")
